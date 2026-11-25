@@ -7,8 +7,9 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Tient à jour les listes de relais geohash que les nœuds B2 lisent dans le dépôt public
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (dossier `geohash/`), à
-la place des copies figées dans `crates/b2-geohash/lists/`. Tourne sur le labo seulement, une
-fois par jour, par Tor. Les nœuds ne testent rien : ils reçoivent des listes déjà triées.
+la place des copies figées dans `crates/b2-geohash/lists/`. Tourne une fois par jour, par
+Tor, sur un serveur dédié ; le labo sert seulement aux essais pendant la mise au point. Les
+nœuds ne testent rien : ils reçoivent des listes déjà triées.
 
 Version de référence en anglais : [README.md](README.md).
 
@@ -19,7 +20,7 @@ Version de référence en anglais : [README.md](README.md).
 2. **Tester** : teste **un septième** des relais, d'abord les nouveaux ou déplacés, puis
    ceux testés il y a le plus longtemps : chaque relais une fois par semaine, sans fatiguer
    les hébergeurs. Le test (A6 de geohash-relays) dit si le relais accepte les connexions
-   de B2. Le dernier verdict de chaque relais est gardé sur le labo.
+   de B2. Le dernier verdict de chaque relais est gardé sur le serveur.
 3. **Publier** : écrit la liste de chaque appli **sans les relais qui refusent B2**, les
    autres lignes inchangées et dans leur ordre. Le nœud y applique la règle de l'appli
    (les 5 relais les plus proches) : là où rien n'a été retiré, il choisit exactement les
@@ -37,13 +38,16 @@ Version de référence en anglais : [README.md](README.md).
 | `ios.csv`, `android.csv` | La liste de chaque appli sans les relais qui refusent B2. |
 | `manifest.json` | Lu en premier par le nœud : par liste son SHA-256, sa date de changement, relais gardés et retirés ; l'état des tests. |
 
-## Réglages et mise en place
+## Réglages et mise en place sur le serveur dédié
 
 Rien dans le code : tout est dans `~/.config/b2/geo-lists.toml`, créé depuis
-[`geo-lists.example.toml`](geo-lists.example.toml) au premier passage. Le jeton GitHub est
-celui que le labo a déjà pour ses autres tâches (`~/.config/b2/veille.env`) ; il doit pouvoir
-écrire dans nodusretis-org.
+[`geo-lists.example.toml`](geo-lists.example.toml). Le serveur a son propre jeton GitHub,
+dans `~/.config/b2/geo-lists.env` (`GH_TOKEN=`, Contents et Pull requests en lecture et
+écriture sur nodusretis-org seulement).
 
-Mise en place sans aucune commande sur le labo : fabrication du labo,
-`geo-lists,install` (minuteur quotidien puis un premier passage) ou `geo-lists` (un
-passage tout de suite).
+Il faut un Linux avec systemd, git, gh et un proxy Tor, et Rust une fois pour compiler.
+Depuis une copie de ce dépôt sur le serveur : `bash scripts/geo-lists/install.sh` installe
+le traitement et son minuteur quotidien ; ensuite le serveur n'a plus besoin de ce dépôt.
+
+Essai de mise au point sur le labo : la fabrication du labo (un
+passage, avec le jeton du labo de `~/.config/b2/veille.env`).

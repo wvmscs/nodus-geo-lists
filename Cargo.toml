@@ -10,7 +10,7 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Fetches the bitchat apps' geohash relay lists, checks the relays and prepares them for wvmscs/nodusretis-org"
 
-# Own workspace, outside the B2 one: it runs on the lab only, and its dependencies (Tor
+# Own workspace, outside the B2 one: it runs on the server that keeps the lists, and its dependencies (Tor
 # client side, WebSocket) are not those of the node.
 [workspace]
 

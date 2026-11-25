@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! `geo-lists`: prepares the geohash relay lists that B2 nodes read from
-//! wvmscs/nodusretis-org. Runs on the lab, through Tor, from the settings file.
+//! wvmscs/nodusretis-org. Runs on a server dedicated to it, through Tor, from the settings file.
 //!
 //! - `fetch`: downloads each app's list into the state directory, when the app would
 //!   take it (else the previous one stays, as the app keeps it), and the union of them.

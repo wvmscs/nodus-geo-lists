@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Settings of geo-lists. Copied to ~/.config/b2/geo-lists.toml on the lab by the
-# build of the lab when missing; adjust there: nothing below is written in the code.
+# Settings of geo-lists. Copied to ~/.config/b2/geo-lists.toml on the server
+# that runs the job (scripts/geo-lists/install.sh) when missing; adjust there: nothing below is written in the code.
 
 # The lists, exactly where each bitchat app downloads them.
 [[source]]
@@ -16,11 +16,11 @@ platform = "android"
 url = "https://raw.githubusercontent.com/permissionlesstech/georelays/main/nostr_relays.csv"
 
 [network]
-# Everything goes through Tor (the SOCKS proxy of the lab), never directly.
+# Everything goes through Tor (a SOCKS proxy on the server), never directly.
 tor_socks = "127.0.0.1:9050"
 
 [paths]
-# Working files kept between runs on the lab, never published.
+# Working files kept between runs on the server, never published.
 state = "~/.local/state/b2/geo-lists"
 
 [check]
@@ -35,7 +35,7 @@ probe = false
 limit_secs = 900
 
 [publish]
-# direct: the lab pushes the lists to the base branch itself. pr: one pull request, the
+# direct: the job pushes the lists to the base branch itself. pr: one pull request, the
 # lists go online when the owner merges it.
 mode = "pr"
 repository = "wvmscs/nodusretis-org"

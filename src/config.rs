@@ -43,7 +43,7 @@ pub struct Network {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Paths {
-    /// Working files kept on the lab between runs, never published: the apps' lists as
+    /// Working files kept between runs, never published: the apps' lists as
     /// downloaded, the union and every relay's last verdict. `~/` is the home directory.
     pub state: String,
 }
@@ -62,7 +62,7 @@ pub struct Check {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Publish {
-    /// `direct`: the lab pushes the new files to the base branch itself (a standing
+    /// `direct`: the job pushes the new files to the base branch itself (a standing
     /// agreement). `pr`: one pull request, published when the owner merges it.
     pub mode: String,
     pub repository: String,
