@@ -1,26 +1,19 @@
 # SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# geo-lists: the geohash relay lists of B2 nodes, one run a day at the time of
-# /etc/geo-lists/geo-lists.toml. Token: GH_TOKEN in /etc/geo-lists/geo-lists.env.
+# geo-lists, a user service (systemd --user): one run a day at the time of
+# ~/.config/b2/geo-lists.toml. Token: ~/.config/b2/geo-lists.env. Nothing runs as root.
+# Started by `geo-lists setup`; to run without an open session:
+# loginctl enable-linger <account>
 [Unit]
 Description=Geohash relay lists for B2 nodes (daily)
-Wants=network-online.target
-After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/geo-lists --config /etc/geo-lists/geo-lists.toml serve
-EnvironmentFile=-/etc/geo-lists/geo-lists.env
-DynamicUser=yes
-StateDirectory=geo-lists
+ExecStart=/usr/bin/geo-lists serve
 Restart=on-failure
 RestartSec=10min
 NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-PrivateDevices=yes
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

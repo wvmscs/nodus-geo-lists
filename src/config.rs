@@ -12,8 +12,8 @@ use anyhow::{bail, Context, Result};
 use geohash_relays::directory::Platform;
 use serde::Deserialize;
 
-/// Where the installed package keeps its settings.
-pub const SYSTEM_PATH: &str = "/etc/geo-lists/geo-lists.toml";
+/// The settings written by `geo-lists setup` when there are none yet.
+pub const EXAMPLE: &str = include_str!("../package/geo-lists.toml");
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,24 +176,61 @@ impl Config {
     }
 }
 
-/// The settings file: `/etc/geo-lists/geo-lists.toml` when the package is installed, else
-/// `$XDG_CONFIG_HOME/b2/geo-lists.toml` or `~/.config/b2/geo-lists.toml`.
+/// The home directory of the account that runs the program.
+pub fn home() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .filter(|h| !h.is_empty())
+        .map(PathBuf::from)
+        .context("HOME is not set")
+}
+
+/// `$XDG_CONFIG_HOME`, else `~/.config`.
+pub fn config_home() -> Result<PathBuf> {
+    match std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        Some(d) => Ok(PathBuf::from(d)),
+        None => Ok(home()?.join(".config")),
+    }
+}
+
+/// The settings file, in the account that runs the program: `~/.config/b2/geo-lists.toml`
+/// (or under `$XDG_CONFIG_HOME`).
 pub fn default_path() -> Result<PathBuf> {
-    if Path::new(SYSTEM_PATH).exists() {
-        return Ok(PathBuf::from(SYSTEM_PATH));
+    Ok(config_home()?.join("b2/geo-lists.toml"))
+}
+
+/// The token file next to the settings: `geo-lists.env`, one line `GH_TOKEN=...`, readable
+/// by its owner only.
+pub fn token_path(settings: &Path) -> PathBuf {
+    settings.with_file_name("geo-lists.env")
+}
+
+/// The GitHub token: `GH_TOKEN` of the environment, else the `GH_TOKEN=` line of the token
+/// file. `None` when neither has one.
+pub fn token(settings: &Path) -> Result<Option<String>> {
+    if let Ok(t) = std::env::var("GH_TOKEN") {
+        if !t.trim().is_empty() {
+            return Ok(Some(t.trim().to_owned()));
+        }
     }
-    if let Some(d) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
-        return Ok(PathBuf::from(d).join("b2/geo-lists.toml"));
-    }
-    let home = std::env::var_os("HOME").context("HOME is not set: give --config")?;
-    Ok(PathBuf::from(home).join(".config/b2/geo-lists.toml"))
+    let path = token_path(settings);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e).with_context(|| path.display().to_string()),
+    };
+    Ok(parse_token(&text))
+}
+
+fn parse_token(text: &str) -> Option<String> {
+    text.lines()
+        .filter_map(|l| l.trim().strip_prefix("GH_TOKEN="))
+        .map(|t| t.trim().trim_matches(|c| c == '"' || c == '\'').to_owned())
+        .find(|t| !t.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    const EXAMPLE: &str = include_str!("../package/geo-lists.toml");
 
     #[test]
     fn example_is_valid() {
@@ -207,7 +244,17 @@ mod tests {
             "Tor inside the program by default"
         );
         assert_eq!(c.schedule.time().unwrap(), (5, 10));
-        assert_eq!(c.state_dir().unwrap(), PathBuf::from("/var/lib/geo-lists"));
+        assert!(c.paths.state.starts_with("~/"), "in the account's home");
+    }
+
+    #[test]
+    fn reads_the_token_line() {
+        assert_eq!(parse_token("# comment\nGH_TOKEN=\n"), None);
+        assert_eq!(
+            parse_token("# comment\nGH_TOKEN=github_pat_x\n").as_deref(),
+            Some("github_pat_x")
+        );
+        assert_eq!(parse_token("GH_TOKEN=\"abc\"").as_deref(), Some("abc"));
     }
 
     #[test]

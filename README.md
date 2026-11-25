@@ -49,13 +49,15 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 
 | Command | Does |
 | --- | --- |
-| `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the package's `geo-lists` service). |
+| `geo-lists setup` | Prepares the account, without root: settings and token files when absent, the user services (written to `~/.config/systemd/user/` when the package did not install them), then `systemctl --user` enable and restart of `geo-lists`. |
+| `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`. |
 | `geo-lists settings` | Checks the settings and says where things are. |
 
+geo-lists runs in an ordinary account as a `systemd --user` service; nothing runs as root.
 Everything comes from the settings file ([`package/geo-lists.toml`](package/geo-lists.toml),
-installed as `/etc/geo-lists/geo-lists.toml`); the GitHub token from the environment
-(`GH_TOKEN`, `/etc/geo-lists/geo-lists.env`). Tor: inside the program, or a running Tor
+written as `~/.config/b2/geo-lists.toml` by `setup`); the GitHub token from `GH_TOKEN` in
+the environment, else the line `GH_TOKEN=` of `~/.config/b2/geo-lists.env` (mode 600). Tor: inside the program, or a running Tor
 (`[network] tor_socks`); lists and relays are never reached directly. GitHub's API is
 reached directly.
 
@@ -68,4 +70,4 @@ and `.tar.gz`; `SHA256SUMS`) and runs the program once on the lab without sendin
 owner. the lab never runs the production.
 
 `cargo test` (offline): settings, the apps' rules, the part tested by each run, the removal
-of refused relays, an unchanged manifest, the GitHub commit against a fake server.
+of refused relays, an unchanged manifest, the GitHub commit against a fake server, the files and services of `setup`.

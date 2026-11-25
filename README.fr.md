@@ -9,7 +9,7 @@ Tient à jour les listes de relais geohash que les nœuds B2 lisent dans le dép
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (dossier `geohash/`), à
 la place des copies figées dans `crates/b2-geohash/lists/`. Un seul programme, avec Tor à
 l'intérieur, livré en paquet Debian et en `.tar.gz`, lancé une fois par jour sur le serveur
-du propriétaire. Les nœuds ne testent rien : ils reçoivent des listes déjà triées.
+du propriétaire, dans un compte ordinaire (service `systemd --user`, rien en root). Les nœuds ne testent rien : ils reçoivent des listes déjà triées.
 
 Version de référence en anglais : [README.md](README.md). Installation :
 [INSTALL.fr.md](INSTALL.fr.md).
