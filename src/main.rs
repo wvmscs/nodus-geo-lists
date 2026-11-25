@@ -16,6 +16,7 @@
 mod config;
 mod github;
 mod lists;
+mod setup;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -37,8 +38,8 @@ use lists::{CheckEntry, Health, ListEntry, Manifest, RelayHealth};
     about = "Geohash relay lists for B2 nodes, kept on wvmscs/nodusretis-org"
 )]
 struct Cli {
-    /// Settings file (default: /etc/geo-lists/geo-lists.toml when installed, else
-    /// ~/.config/b2/geo-lists.toml).
+    /// Settings file (default: ~/.config/b2/geo-lists.toml; the token file
+    /// geo-lists.env sits next to it).
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -57,6 +58,13 @@ enum Command {
     },
     /// Check the settings file and say where things are.
     Settings,
+    /// Prepare this account (no root): settings and token files when absent, the user
+    /// services, then start the daily service with systemctl --user.
+    Setup {
+        /// Only write the settings and token files.
+        #[arg(long)]
+        files_only: bool,
+    },
 }
 
 /// What the state directory remembers of a source.
@@ -354,7 +362,7 @@ fn publish(config: &Config, state: &Path) -> Result<()> {
 
 /// Sends the published files when the manifest differs from the last one sent (also
 /// after a failed send).
-async fn send(config: &Config, state: &Path) -> Result<()> {
+async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
     let out = state.join(PUBLISHED);
     let manifest = read_opt(&out.join(lists::MANIFEST))?.context("nothing to send")?;
     let digest = lists::sha256_hex(manifest.as_bytes());
@@ -362,10 +370,12 @@ async fn send(config: &Config, state: &Path) -> Result<()> {
         println!("already sent");
         return Ok(());
     }
-    let token = std::env::var("GH_TOKEN")
-        .ok()
-        .filter(|t| !t.trim().is_empty())
-        .context("GH_TOKEN is not set (/etc/geo-lists/geo-lists.env)")?;
+    let token = config::token(settings)?.with_context(|| {
+        format!(
+            "no GitHub token: GH_TOKEN= is empty in {}",
+            config::token_path(settings).display()
+        )
+    })?;
     let p = &config.publish;
     let mut files = Vec::new();
     for s in &config.source {
@@ -373,7 +383,7 @@ async fn send(config: &Config, state: &Path) -> Result<()> {
         files.push((format!("{}/{}", p.directory, s.file()), text));
     }
     files.push((format!("{}/{}", p.directory, lists::MANIFEST), manifest));
-    let gh = github::GitHub::new(p, token.trim().to_owned())?;
+    let gh = github::GitHub::new(p, token)?;
     let day = &now()[..10];
     let id = gh
         .commit(
@@ -394,7 +404,7 @@ async fn send(config: &Config, state: &Path) -> Result<()> {
 }
 
 /// One whole run.
-async fn run_once(config: &Config, push: bool) -> Result<()> {
+async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     let state = config.state_dir()?;
     std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
     let tor = tor(config, &state).await?;
@@ -402,7 +412,7 @@ async fn run_once(config: &Config, push: bool) -> Result<()> {
     check(config, &state, tor).await?;
     publish(config, &state)?;
     if push {
-        send(config, &state).await?;
+        send(config, settings, &state).await?;
     }
     Ok(())
 }
@@ -431,7 +441,7 @@ async fn serve(path: &Path) -> Result<()> {
         }
         match Config::load(path) {
             Ok(config) => {
-                if let Err(e) = run_once(&config, true).await {
+                if let Err(e) = run_once(&config, path, true).await {
                     eprintln!("run failed: {e:#}");
                 }
             }
@@ -455,7 +465,8 @@ async fn main() -> Result<()> {
     };
     match cli.command {
         Command::Serve => serve(&path).await,
-        Command::Run { no_push } => run_once(&Config::load(&path)?, !no_push).await,
+        Command::Run { no_push } => run_once(&Config::load(&path)?, &path, !no_push).await,
+        Command::Setup { files_only } => setup::run(&path, files_only),
         Command::Settings => {
             let c = Config::load(&path)?;
             let (hh, mm) = c.schedule.time()?;
@@ -474,10 +485,13 @@ async fn main() -> Result<()> {
             println!("daily run: {hh:02}:{mm:02} UTC");
             println!(
                 "GitHub token: {}",
-                if std::env::var("GH_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
-                    "set"
+                if config::token(&path)?.is_some() {
+                    "set".to_owned()
                 } else {
-                    "missing (GH_TOKEN)"
+                    format!(
+                        "missing (GH_TOKEN= in {})",
+                        config::token_path(&path).display()
+                    )
                 }
             );
             Ok(())

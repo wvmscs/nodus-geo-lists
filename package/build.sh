@@ -4,7 +4,9 @@
 #
 # Builds geo-lists for Linux servers, on the lab: a static binary (musl, cargo zigbuild) for
 # x86_64 and aarch64, each as a Debian package (.deb, any Debian or Ubuntu) and as a
-# .tar.gz (any Linux with systemd), with SHA256SUMS.
+# .tar.gz (any Linux with systemd), with SHA256SUMS. Nothing is installed as root: the
+# .deb is extracted in the user's ~/.local (dpkg-deb -x), and `geo-lists setup` starts it
+# as a systemd --user service. `apt install` of the .deb is refused (preinst).
 # Usage: bash tools/geo-lists/package/build.sh [<output directory>]
 # Default output: ~/b2-releases/geo-lists/<version>/
 set -euo pipefail
@@ -25,26 +27,24 @@ for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
     cargo zigbuild --release --locked --manifest-path "$tool/Cargo.toml" --target "$triple"
     bin="$tool/target/$triple/release/geo-lists"
 
-    # .tar.gz: the program, its settings and services, the guide.
+    # .tar.gz: the program (it writes its user services itself), the example settings, the guide.
     t="$(mktemp -d)"
     d="$t/geo-lists-$version"
     mkdir -p "$d"
     install -m 755 "$bin" "$d/geo-lists"
-    install -m 644 "$here/geo-lists.toml" "$here/geo-lists.service" "$here/geo-lists-now.service" "$d/"
+    install -m 644 "$here/geo-lists.toml" "$d/"
     install -m 644 "$tool/INSTALL.fr.md" "$tool/INSTALL.md" "$d/"
     tar -C "$t" -czf "$out/geo-lists-$version-linux-$deb_arch.tar.gz" "geo-lists-$version"
     rm -rf "$t"
 
     # .deb
     t="$(mktemp -d)"
-    install -D -m 755 "$bin" "$t/usr/bin/geo-lists"
-    install -D -m 644 "$here/geo-lists.toml" "$t/etc/geo-lists/geo-lists.toml"
-    install -D -m 644 "$here/geo-lists.service" "$t/lib/systemd/system/geo-lists.service"
-    install -D -m 644 "$here/geo-lists-now.service" "$t/lib/systemd/system/geo-lists-now.service"
-    install -D -m 644 "$tool/INSTALL.fr.md" "$t/usr/share/doc/geo-lists/INSTALL.fr.md"
-    install -D -m 644 "$tool/INSTALL.md" "$t/usr/share/doc/geo-lists/INSTALL.md"
+    # Paths relative to ~/.local: dpkg-deb -x geo-lists_*.deb ~/.local
+    install -D -m 755 "$bin" "$t/bin/geo-lists"
+    install -D -m 644 "$here/geo-lists.toml" "$t/share/doc/geo-lists/geo-lists.toml"
+    install -D -m 644 "$tool/INSTALL.fr.md" "$t/share/doc/geo-lists/INSTALL.fr.md"
+    install -D -m 644 "$tool/INSTALL.md" "$t/share/doc/geo-lists/INSTALL.md"
     mkdir -p "$t/DEBIAN"
-    echo /etc/geo-lists/geo-lists.toml > "$t/DEBIAN/conffiles"
     cat > "$t/DEBIAN/control" <<CONTROL
 Package: geo-lists
 Version: $version
@@ -52,13 +52,14 @@ Architecture: $deb_arch
 Maintainer: NodusRetis <wvmscs@users.noreply.github.com>
 Section: net
 Priority: optional
-Depends: systemd
 Description: geohash relay lists for B2 (NodusRetis) nodes
+ Not for apt: extract it in a user account with dpkg-deb -x <file> ~/.local, then
+ run ~/.local/bin/geo-lists setup (systemd --user service, nothing as root).
  Once a day, downloads the bitchat apps' geohash relay lists, tests a seventh of
  the relays through Tor (inside the program), and publishes the lists without the
  relays that refuse B2 to the publication repository on GitHub.
 CONTROL
-    install -m 755 "$here/postinst" "$here/prerm" "$here/postrm" "$t/DEBIAN/"
+    install -m 755 "$here/preinst" "$t/DEBIAN/preinst"
     dpkg-deb --root-owner-group --build "$t" "$out/geo-lists_${version}_${deb_arch}.deb" >/dev/null
     rm -rf "$t"
 done

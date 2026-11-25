@@ -1,10 +1,10 @@
 # SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Settings of geo-lists, installed as /etc/geo-lists/geo-lists.toml. Nothing below is
-# written in the program. The GitHub token is not here: it goes in
-# /etc/geo-lists/geo-lists.env (GH_TOKEN=...).
-# After a change: sudo systemctl restart geo-lists
+# Settings of geo-lists, in the account that runs it: ~/.config/b2/geo-lists.toml
+# (written by `geo-lists setup`). Nothing below is written in the program. The GitHub
+# token is not here: it goes in ~/.config/b2/geo-lists.env (GH_TOKEN=...).
+# After a change: systemctl --user restart geo-lists
 
 # The lists, exactly where each bitchat app downloads them.
 [[source]]
@@ -25,7 +25,8 @@ url = "https://raw.githubusercontent.com/permissionlesstech/georelays/main/nostr
 
 [paths]
 # Working files kept between runs (lists as downloaded, verdicts, Tor's state).
-state = "/var/lib/geo-lists"
+# `~/` is the home directory of the account.
+state = "~/.local/state/geo-lists"
 
 [check]
 # Testing costs the relays' hosts: each run tests only 1/rotation_days of the relays,
