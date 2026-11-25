@@ -1,0 +1,8 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# geo-lists is never installed as root: this package is extracted in the user's account.
+echo "geo-lists: not for apt or dpkg -i. In the account that runs it, without root:" >&2
+echo "  dpkg-deb -x geo-lists_<version>_<arch>.deb ~/.local && ~/.local/bin/geo-lists setup" >&2
+exit 1

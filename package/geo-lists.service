@@ -3,14 +3,14 @@
 #
 # geo-lists, a user service (systemd --user): one run a day at the time of
 # ~/.config/b2/geo-lists.toml. Token: ~/.config/b2/geo-lists.env. Nothing runs as root.
-# Started by `geo-lists setup`; to run without an open session:
+# Written and started by `geo-lists setup` (in ~/.local/share/systemd/user); to run without an open session:
 # loginctl enable-linger <account>
 [Unit]
 Description=Geohash relay lists for B2 nodes (daily)
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/geo-lists serve
+ExecStart=%h/.local/bin/geo-lists serve
 Restart=on-failure
 RestartSec=10min
 NoNewPrivileges=yes

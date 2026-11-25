@@ -8,5 +8,5 @@ Description=Geohash relay lists for B2 nodes (one run now)
 
 [Service]
 Type=oneshot
-ExecStart=/usr/bin/geo-lists run
+ExecStart=%h/.local/bin/geo-lists run
 NoNewPrivileges=yes
