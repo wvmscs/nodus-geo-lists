@@ -16,6 +16,7 @@ use serde::Deserialize;
 pub struct Config {
     pub source: Vec<Source>,
     pub network: Network,
+    pub paths: Paths,
     pub check: Check,
     pub publish: Publish,
     pub schedule: Schedule,
@@ -41,6 +42,14 @@ pub struct Network {
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct Paths {
+    /// Working files kept on the lab between runs, never published: the apps' lists as
+    /// downloaded, the union and every relay's last verdict. `~/` is the home directory.
+    pub state: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Check {
     /// Also write a test event on every relay checked.
     pub probe: bool,
@@ -53,17 +62,20 @@ pub struct Check {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Publish {
+    /// `direct`: the lab pushes the new files to the base branch itself (a standing
+    /// agreement). `pr`: one pull request, published when the owner merges it.
+    pub mode: String,
     pub repository: String,
     pub base: String,
     pub directory: String,
-    pub branch_prefix: String,
+    pub branch: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
-    pub fetch: String,
-    pub check: String,
+    /// When the daily run starts (systemd OnCalendar).
+    pub run: String,
 }
 
 impl Source {
@@ -86,6 +98,9 @@ impl Source {
 impl Config {
     pub fn parse(text: &str) -> Result<Config> {
         let c: Config = toml::from_str(text)?;
+        if !matches!(c.publish.mode.as_str(), "direct" | "pr") {
+            bail!("[publish] mode: direct or pr");
+        }
         if c.check.rotation_days == 0 {
             bail!("[check] rotation_days must be at least 1");
         }
@@ -124,12 +139,26 @@ impl Config {
             "publish.repository" => self.publish.repository.clone(),
             "publish.base" => self.publish.base.clone(),
             "publish.directory" => self.publish.directory.clone(),
-            "publish.branch_prefix" => self.publish.branch_prefix.clone(),
-            "schedule.fetch" => self.schedule.fetch.clone(),
-            "schedule.check" => self.schedule.check.clone(),
+            "publish.branch" => self.publish.branch.clone(),
+            "publish.mode" => self.publish.mode.clone(),
+            "schedule.run" => self.schedule.run.clone(),
+            "paths.state" => self.state_dir()?.display().to_string(),
             "network.tor_socks" => self.network.tor_socks.to_string(),
             other => bail!("unknown setting `{other}`"),
         })
+    }
+}
+
+impl Config {
+    /// `[paths] state`, with `~/` replaced by the home directory.
+    pub fn state_dir(&self) -> Result<PathBuf> {
+        match self.paths.state.strip_prefix("~/") {
+            Some(rest) => {
+                let home = std::env::var_os("HOME").context("HOME is not set")?;
+                Ok(PathBuf::from(home).join(rest))
+            }
+            None => Ok(PathBuf::from(&self.paths.state)),
+        }
     }
 }
 
@@ -174,5 +203,7 @@ mod tests {
         assert!(Config::parse(&platform).is_err());
         let never = EXAMPLE.replace("rotation_days = 7", "rotation_days = 0");
         assert!(Config::parse(&never).is_err());
+        let mode = EXAMPLE.replace("mode = \"pr\"", "mode = \"push\"");
+        assert!(Config::parse(&mode).is_err());
     }
 }

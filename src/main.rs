@@ -4,15 +4,16 @@
 //! `geo-lists`: prepares the geohash relay lists that B2 nodes read from
 //! wvmscs/nodusretis-org. Runs on the lab, through Tor, from the settings file.
 //!
-//! - `fetch`: downloads each app's list, keeps it byte for byte when the app would take
-//!   it (else keeps the previous one, as the app does), writes the union and the manifest.
-//! - `check`: checks a part of the union (1/`rotation_days`, new or moved relays first,
-//!   then the oldest checks) with A6 of geohash-relays: NIP-11 document, and a test event
-//!   when the settings ask for it. Updates `health.json`, which keeps every verdict.
-//! - `get`: prints one setting, for the scripts of `scripts/geo-lists/`.
+//! - `fetch`: downloads each app's list into the state directory, when the app would
+//!   take it (else the previous one stays, as the app keeps it), and the union of them.
+//! - `check`: tests a part of the union (1/`rotation_days`, new or moved relays first,
+//!   then those tested longest ago) with A6 of geohash-relays; `health.json` of the state
+//!   directory keeps every relay's last verdict.
+//! - `publish`: writes into the publication directory each app's list without the
+//!   relays that refuse B2, and `manifest.json`.
+//! - `run`: the three, in order. `get`: prints one setting, for the scripts.
 //!
-//! Nothing is published here: `scripts/geo-lists/run.sh` proposes the files as a pull
-//! request that the owner merges.
+//! The upload itself is done by `scripts/geo-lists/run.sh`.
 
 mod config;
 mod lists;
@@ -28,7 +29,7 @@ use geohash_relays_net::connector::{Connector, Socks5};
 use time::format_description::well_known::Rfc3339;
 
 use config::Config;
-use lists::{Health, HealthEntry, ListEntry, Manifest, RelayHealth, UnionEntry};
+use lists::{CheckEntry, Health, ListEntry, Manifest, RelayHealth};
 
 #[derive(Parser)]
 #[command(version, about = "Geohash relay lists for wvmscs/nodusretis-org")]
@@ -42,20 +43,37 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Download the lists, write them with the union and the manifest into DIR.
-    Fetch {
+    /// Download the apps' lists into the state directory.
+    Fetch,
+    /// Test a part of the relays, keep the verdicts in the state directory.
+    Check,
+    /// Write the lists without the refused relays, and the manifest, into DIR.
+    Publish {
         /// The `geohash` directory of a checkout of the publication repository.
         #[arg(long)]
         out: PathBuf,
     },
-    /// Check the relays of DIR's union, write DIR/health.json and update the manifest.
-    Check {
+    /// Fetch, check and publish.
+    Run {
         #[arg(long)]
         out: PathBuf,
     },
-    /// Print one setting (publish.repository, schedule.fetch…).
+    /// Print one setting (publish.repository, schedule.run…).
     Get { key: String },
 }
+
+/// What the state directory remembers of a source.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Upstream {
+    name: String,
+    source: String,
+    sha256: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    refused_upstream: Option<String>,
+}
+
+const STATE: &str = "state.json";
+const UPSTREAM: &str = "upstream";
 
 fn now() -> String {
     time::OffsetDateTime::now_utc()
@@ -99,17 +117,30 @@ fn read_manifest(dir: &Path) -> Result<Option<Manifest>> {
     Ok(Some(m))
 }
 
+fn read_health(state: &Path) -> Result<Option<Health>> {
+    match read_opt(&state.join(lists::HEALTH))? {
+        Some(text) => Ok(Some(serde_json::from_str(&text).context("health.json")?)),
+        None => Ok(None),
+    }
+}
+
+fn read_state(state: &Path) -> Result<Vec<Upstream>> {
+    match read_opt(&state.join(STATE))? {
+        Some(text) => serde_json::from_str(&text).context("state.json"),
+        None => Ok(Vec::new()),
+    }
+}
+
 async fn tor(config: &Config) -> Result<Arc<Socks5>> {
     let socks = Socks5::new(config.network.tor_socks);
     socks.check().await?;
     Ok(Arc::new(socks))
 }
 
-async fn fetch(config: &Config, out: &Path) -> Result<()> {
-    std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
-    let previous = read_manifest(out)?;
+async fn fetch(config: &Config, state: &Path) -> Result<()> {
+    let upstream_dir = state.join(UPSTREAM);
+    std::fs::create_dir_all(&upstream_dir).with_context(|| upstream_dir.display().to_string())?;
     let socks = tor(config).await?;
-    let stamp = now();
     // Every list first: a network failure stops the run before anything is written.
     let mut downloaded = Vec::new();
     for s in &config.source {
@@ -118,74 +149,49 @@ async fn fetch(config: &Config, out: &Path) -> Result<()> {
             .with_context(|| format!("{}: {}", s.name, s.url))?;
         downloaded.push(csv);
     }
-    let mut entries = Vec::new();
+    let mut remembered = Vec::new();
     let mut dirs: Vec<(String, RelayDirectory)> = Vec::new();
     for (s, fresh) in config.source.iter().zip(downloaded) {
         let platform: Platform = s.platform()?;
-        let path = out.join(s.file());
-        let old_entry = previous
-            .as_ref()
-            .and_then(|m| m.lists.iter().find(|l| l.name == s.name));
-        let (csv, refused) = match lists::check(&fresh, platform) {
-            Ok(_) => (fresh, None),
+        let path = upstream_dir.join(s.file());
+        let refused = match lists::check(&fresh, platform) {
+            Ok(_) => {
+                write_if_changed(&path, &fresh)?;
+                None
+            }
             Err(why) => {
                 println!(
                     "{}: the newest list is refused ({why}), the previous one is kept",
                     s.name
                 );
-                let old = read_opt(&path)?
-                    .with_context(|| format!("{}: refused ({why}) and no previous copy", s.name))?;
-                (old, Some(why))
+                Some(why)
             }
         };
+        let csv = read_opt(&path)?.with_context(|| format!("{}: no valid list yet", s.name))?;
         let dir = lists::check(&csv, platform)
             .map_err(anyhow::Error::msg)
-            .with_context(|| format!("{}: previous copy", s.name))?;
-        let wrote = write_if_changed(&path, &csv)?;
-        let changed_at = match old_entry {
-            Some(e) if !wrote && e.source == s.url => e.changed_at.clone(),
-            _ => stamp.clone(),
-        };
-        let mut entry = ListEntry::of(&s.name, platform, &s.url, &csv, &dir, &changed_at);
-        entry.refused_upstream = refused;
-        println!(
-            "{}: {} relays, {} unreadable, {} duplicates, {}",
-            s.name,
-            entry.entries,
-            entry.rejected,
-            entry.duplicates,
-            if wrote { "changed" } else { "unchanged" }
-        );
-        entries.push(entry);
+            .with_context(|| format!("{}: kept copy", s.name))?;
+        println!("{}: {} relays", s.name, dir.len());
+        remembered.push(Upstream {
+            name: s.name.clone(),
+            source: s.url.clone(),
+            sha256: lists::sha256_hex(csv.as_bytes()),
+            refused_upstream: refused,
+        });
         dirs.push((s.name.clone(), dir));
     }
     let named: Vec<(&str, &RelayDirectory)> = dirs.iter().map(|(n, d)| (n.as_str(), d)).collect();
     let union = lists::union(&named);
-    let union_csv = lists::union_csv(&union);
-    write_if_changed(&out.join(lists::UNION), &union_csv)?;
-    println!("union: {} servers", union.len());
-    let manifest = Manifest {
-        schema: lists::SCHEMA,
-        generated_at: String::new(),
-        lists: entries,
-        union: Some(UnionEntry {
-            file: lists::UNION.into(),
-            sha256: lists::sha256_hex(union_csv.as_bytes()),
-            servers: union.len(),
-        }),
-        health: previous.as_ref().and_then(|m| m.health.clone()),
-    }
-    .stamp(previous.as_ref(), &stamp);
-    let wrote = write_if_changed(&out.join(lists::MANIFEST), &manifest.to_json())?;
-    println!("{}", if wrote { "changed" } else { "unchanged" });
+    write_if_changed(&state.join(lists::UNION), &lists::union_csv(&union))?;
+    println!("{} relays in all", union.len());
+    let mut json = serde_json::to_string_pretty(&remembered)?;
+    json.push('\n');
+    write_if_changed(&state.join(STATE), &json)?;
     Ok(())
 }
 
-async fn check(config: &Config, out: &Path) -> Result<()> {
-    let Some(previous) = read_manifest(out)? else {
-        bail!("no manifest.json in {}: run fetch first", out.display());
-    };
-    let csv = read_opt(&out.join(lists::UNION))?.context("no union.csv: run fetch first")?;
+async fn check(config: &Config, state: &Path) -> Result<()> {
+    let csv = read_opt(&state.join(lists::UNION))?.context("no list yet: run fetch first")?;
     let union: Vec<lists::UnionRelay> = RelayDirectory::parse(&csv, Platform::Ios)
         .relays()
         .iter()
@@ -196,15 +202,12 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
             lists: Default::default(),
         })
         .collect();
-    let old: Option<Health> = match read_opt(&out.join(lists::HEALTH))? {
-        Some(text) => Some(serde_json::from_str(&text).context("health.json")?),
-        None => None,
-    };
+    let old = read_health(state)?;
     let days = config.check.rotation_days;
     let batch = lists::plan(&union, old.as_ref(), days);
     let socks = tor(config).await?;
     println!(
-        "checking {} of {} relays through Tor (1/{days} of the union){}",
+        "testing {} of {} relays through Tor (1/{days}){}",
         batch.len(),
         union.len(),
         if config.check.probe {
@@ -255,32 +258,84 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
         })
         .collect();
     let report = lists::merge(&union, old.as_ref(), fresh, &checked_at, days);
-    let json = report.to_json();
-    write_if_changed(&out.join(lists::HEALTH), &json)?;
-    let (usable, refused, unknown) = (
+    write_if_changed(&state.join(lists::HEALTH), &report.to_json())?;
+    println!(
+        "usable {}, refused {}, no answer {}, not tested yet {}",
         report.count("usable"),
         report.count("refused"),
         report.count("unknown"),
+        union.len() - report.relays.len()
     );
-    let unchecked = union.len() - report.relays.len();
-    println!(
-        "usable {usable}, refused {refused}, no answer {unknown}, not checked yet {unchecked}"
-    );
-    let manifest = Manifest {
-        health: Some(HealthEntry {
-            file: lists::HEALTH.into(),
-            sha256: lists::sha256_hex(json.as_bytes()),
-            checked_at: checked_at.clone(),
-            usable,
-            refused,
-            unknown,
-            unchecked,
-        }),
-        ..previous.clone()
-    }
-    .stamp(Some(&previous), &checked_at);
-    write_if_changed(&out.join(lists::MANIFEST), &manifest.to_json())?;
     Ok(())
+}
+
+fn publish(config: &Config, state: &Path, out: &Path) -> Result<bool> {
+    std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
+    let previous = read_manifest(out)?;
+    let remembered = read_state(state)?;
+    let health = read_health(state)?;
+    let refused = lists::refused(health.as_ref());
+    let stamp = now();
+    let mut entries = Vec::new();
+    let mut changed = false;
+    for s in &config.source {
+        let platform = s.platform()?;
+        let csv = read_opt(&state.join(UPSTREAM).join(s.file()))?
+            .with_context(|| format!("{}: no list yet, run fetch first", s.name))?;
+        let (kept, removed) = lists::filter(&csv, &refused);
+        let dir = lists::check(&kept, platform)
+            .map_err(anyhow::Error::msg)
+            .with_context(|| format!("{}: list without the refused relays", s.name))?;
+        let wrote = write_if_changed(&out.join(s.file()), &kept)?;
+        changed |= wrote;
+        let old = previous
+            .as_ref()
+            .and_then(|m| m.lists.iter().find(|l| l.name == s.name));
+        let changed_at = match old {
+            Some(e) if !wrote => e.changed_at.clone(),
+            _ => stamp.clone(),
+        };
+        println!(
+            "{}: {} relays published, {} left out (they refuse B2)",
+            s.name,
+            dir.len(),
+            removed
+        );
+        entries.push(ListEntry {
+            name: s.name.clone(),
+            platform: platform.as_str().to_owned(),
+            file: s.file(),
+            source: s.url.clone(),
+            sha256: lists::sha256_hex(kept.as_bytes()),
+            changed_at,
+            relays: dir.len(),
+            removed,
+            refused_upstream: remembered
+                .iter()
+                .find(|u| u.name == s.name)
+                .and_then(|u| u.refused_upstream.clone()),
+        });
+    }
+    let union_len = read_opt(&state.join(lists::UNION))?
+        .map(|c| RelayDirectory::parse(&c, Platform::Ios).len())
+        .unwrap_or_default();
+    let tested = health.as_ref().map_or(0, |h| h.relays.len());
+    let manifest = Manifest {
+        schema: lists::SCHEMA,
+        generated_at: String::new(),
+        lists: entries,
+        check: Some(CheckEntry {
+            through: "tor".into(),
+            rotation_days: config.check.rotation_days,
+            tested,
+            refused: refused.len(),
+            untested: union_len.saturating_sub(tested),
+        }),
+    }
+    .stamp(previous.as_ref(), &stamp);
+    changed |= write_if_changed(&out.join(lists::MANIFEST), &manifest.to_json())?;
+    println!("{}", if changed { "changed" } else { "unchanged" });
+    Ok(changed)
 }
 
 #[tokio::main]
@@ -297,9 +352,16 @@ async fn main() -> Result<()> {
         None => config::default_path()?,
     };
     let config = Config::load(&path)?;
+    let state = config.state_dir()?;
     match cli.command {
-        Command::Fetch { out } => fetch(&config, &out).await,
-        Command::Check { out } => check(&config, &out).await,
+        Command::Fetch => fetch(&config, &state).await,
+        Command::Check => check(&config, &state).await,
+        Command::Publish { out } => publish(&config, &state, &out).map(|_| ()),
+        Command::Run { out } => {
+            fetch(&config, &state).await?;
+            check(&config, &state).await?;
+            publish(&config, &state, &out).map(|_| ())
+        }
         Command::Get { key } => {
             println!("{}", config.get(&key)?);
             Ok(())

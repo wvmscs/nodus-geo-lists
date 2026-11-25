@@ -5,78 +5,63 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # geo-lists
 
-Prepares the geohash relay lists that B2 nodes read from the public repository
+Keeps up to date the geohash relay lists that B2 nodes read from the public repository
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (directory `geohash/`),
-instead of the copies frozen in `crates/b2-geohash/lists/`. It runs on the lab only, through
-Tor, and never publishes anything itself: every change is a pull request the owner merges.
+instead of the copies frozen in `crates/b2-geohash/lists/`. It runs on the lab only, once a
+day, through Tor. Nodes test nothing: they receive lists already sorted.
 
 French version: [README.fr.md](README.fr.md).
 
-## What it does
+## What a daily run does
 
-| Step | Command | Result |
-| --- | --- | --- |
-| Fetch | `geo-lists fetch --out <dir>` | Downloads each app's list (iOS: `relays/online_relays_gps.csv` of bitchat; Android: `nostr_relays.csv` of georelays) and keeps it **byte for byte** when the app would take it; else keeps the previous copy, as the app does (no relay, or an iOS host at two places). Writes `union.csv` and `manifest.json`. |
-| Check | `geo-lists check --out <dir>` | Checks **1/`rotation_days` of the union** (7 by default): relays that are new or moved first, then those checked longest ago, so that each relay is checked once a week with one run a day and the hosts are not flooded. A6 of geohash-relays: NIP-11 document (R1, R2, R5 to R9 refuse; R8, R11, R13 warn), and one kind 20000 test event per relay only when `[check] probe = true`. Updates `health.json`, which keeps every relay's last verdict. |
-| Setting | `geo-lists get <section.key>` | Prints one setting, for the scripts. |
-
-The apps' lists are never changed: a B2 node must choose the same 5 relays as the apps for
-a cell, or B2 and bitchat users do not meet. `union.csv` is B2's own list: one entry per
-server (geohash-relays' `normalize_url`). The lists are never filtered: the verdicts of
-`health.json` let a node skip a relay that refuses B2 and take the next one in distance
-order for B2-B2 traffic (A0 of geohash-relays: failed relays replaced by the next), even
-though bitchat users are not reached through that extra relay. A relay that no longer
-accepts connections thus drops out of B2's choice by itself.
-
-Reused code: [geohash-relays](https://github.com/wvmscs/geohash-relays) (the apps' rules,
-A6) and [geohash-relays-net](https://github.com/wvmscs/geohash-relays-net) (download and
-A6 run through Tor, feature `console`: never a direct connection).
+1. **Fetch**: downloads each bitchat app's list where the app downloads it (iOS:
+   `relays/online_relays_gps.csv` of bitchat; Android: `nostr_relays.csv` of georelays).
+   A list the app would refuse (no relay, an iOS host at two places) is ignored and the
+   previous one kept, as the app does.
+2. **Test**: tests **one seventh** of the relays (`rotation_days`), those that are new
+   or moved first, then those tested longest ago: every relay once a week, without
+   flooding the hosts. The test is A6 of [geohash-relays](https://github.com/wvmscs/geohash-relays)
+   run by [geohash-relays-net](https://github.com/wvmscs/geohash-relays-net): does the relay
+   accept B2's connections (NIP-11 document: R1, R2, R5 to R9 refuse; a kind 20000 test
+   event only if `[check] probe = true`). Every relay's last verdict is kept on the lab.
+3. **Publish**: writes each app's list **without the relays that refuse B2**, every other
+   line unchanged and in its order, and `manifest.json`. A node applies the app's rule
+   (5 nearest relays) to it: where nothing was removed it chooses exactly the app's
+   relays, so it meets bitchat users; where a relay was removed it takes the next one,
+   which keeps B2-B2 traffic going. A relay that no longer accepts B2 thus drops out by
+   itself. The raw lists are not published: a relay that refuses B2 is of no use to a
+   node, even to reach bitchat users.
+4. **Send**: when a file changed, `scripts/geo-lists/run.sh` pushes it to nodusretis-org
+   (`[publish] mode = "direct"`) or proposes it as one pull request (`"pr"`).
 
 ## Files published in `geohash/`
 
 | File | Contents |
 | --- | --- |
-| `ios.csv`, `android.csv` | The apps' lists, byte for byte (one file per `[[source]]`, named after it). |
-| `union.csv` | One relay per server over every list, the apps' format (`Relay URL,Latitude,Longitude`). |
-| `health.json` | The last verdict of each relay of the union: `usable`, `refused` (with the requirements it fails) or `unknown` (no answer), with its date. |
-| `manifest.json` | Read first by a node: for each file its SHA-256 and when it last changed, the counts, and the check summary (`unchecked`: relays not checked yet). `schema` is 1. |
+| `ios.csv`, `android.csv` | Each app's list without the relays that refuse B2 (one file per `[[source]]`, named after it). |
+| `manifest.json` | Read first by a node: per list its SHA-256, when it last changed, relays kept and removed; the state of the tests. `schema` is 1. |
 
-A run that finds nothing new writes the same bytes: no pull request.
+A run that finds nothing new changes nothing.
 
 How a node reads them (agreed with the node's side): read `manifest.json` (address in the
-node's settings), download a file only when its SHA-256 changed, check the SHA-256, refuse
-an invalid iOS list as the app does, keep the last valid copy, else use the embedded list;
-through Tor when Tor is on, never falling back to a direct connection.
+node's settings), download a list only when its SHA-256 changed, check it, keep the last
+valid copy, else use the embedded list; through Tor when Tor is on, never falling back to
+a direct connection.
 
-## Settings
+## Settings and setup
 
-Nothing is written in the code: sources, Tor address, check (part per run, probe), publication
-repository and times are in `~/.config/b2/geo-lists.toml` (`B2_GEO_LISTS_CONFIG`), a copy
-of [`geo-lists.example.toml`](geo-lists.example.toml). The GitHub token is in
-`~/.config/b2/geo-lists.env` (`GH_TOKEN=`, fine-grained, the publication repository only:
-Contents and Pull requests, read and write), outside any repository.
+Nothing is written in the code: sources, Tor address, working directory, test,
+publication and time are in `~/.config/b2/geo-lists.toml`, created from
+[`geo-lists.example.toml`](geo-lists.example.toml) at the first run. The GitHub token is
+the one the lab already has for its other tasks (`~/.config/b2/veille.env`); it must be able
+to write to nodusretis-org.
 
-## On the lab
-
-```sh
-# once: settings and token
-cp tools/geo-lists/geo-lists.example.toml ~/.config/b2/geo-lists.toml
-printf 'GH_TOKEN=%s\n' '<token>' > ~/.config/b2/geo-lists.env && chmod 600 ~/.config/b2/geo-lists.env
-
-# by hand
-bash scripts/geo-lists/run.sh fetch     # lists, union, manifest
-bash scripts/geo-lists/run.sh check     # relay check
-
-# or on a schedule ([schedule] of the settings): two systemd user timers
-bash scripts/geo-lists/install.sh
-```
-
-`run.sh` works in a clone of the publication repository (`~/.cache/b2/geo-lists/`), on the
-branch `geohash/update`. When files changed, it commits them and opens one pull request,
-or adds to the one still open. Merging it publishes the lists. Tor must answer at
-`[network] tor_socks` (the `arti-proxy` unit of the lab).
+Setup, from the cloud or anywhere, with no command on the lab: start the build of the lab
+(daily timer, then a first run) (daily timer, then a first run) or `geo-lists`
+(one run now).
 
 ## Tests
 
 `cargo test` (offline): settings, the apps' rules on small lists, the union on the lists
-embedded in `b2-geohash`, the part checked by each run, an unchanged manifest.
+embedded in `b2-geohash`, the part tested by each run, the removal of refused relays, an
+unchanged manifest.

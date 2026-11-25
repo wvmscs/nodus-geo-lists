@@ -103,74 +103,43 @@ pub struct Manifest {
     pub generated_at: String,
     pub lists: Vec<ListEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub union: Option<UnionEntry>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub health: Option<HealthEntry>,
+    pub check: Option<CheckEntry>,
 }
 
+/// A published list: the app's list without the relays that refuse B2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListEntry {
     pub name: String,
     /// `ios` or `android`: the rules to read it with.
     pub platform: String,
     pub file: String,
+    /// Where the app downloads it.
     pub source: String,
-    /// When the file last changed (RFC 3339, UTC).
-    pub changed_at: String,
-    /// SHA-256 of the file's bytes.
+    /// SHA-256 of the published file's bytes.
     pub sha256: String,
-    /// Relays the app keeps, lines it cannot read, lines it drops as duplicates.
-    pub entries: usize,
-    pub rejected: usize,
-    pub duplicates: usize,
-    /// Set while the source's newest list is refused (and why): the file is still the
-    /// previous valid one, as the app keeps it.
+    /// When the published file last changed (RFC 3339, UTC).
+    pub changed_at: String,
+    /// Relays the app's rules keep from the published file.
+    pub relays: usize,
+    /// Relays of the app's list left out because they refuse B2.
+    pub removed: usize,
+    /// Set while the source's newest list is refused (and why): the previous valid one
+    /// is still used, as the app does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refused_upstream: Option<String>,
 }
 
+/// The state of the tests.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct UnionEntry {
-    pub file: String,
-    pub sha256: String,
-    pub servers: usize,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct HealthEntry {
-    pub file: String,
-    pub sha256: String,
-    pub checked_at: String,
-    pub usable: usize,
+pub struct CheckEntry {
+    /// Always `tor`.
+    pub through: String,
+    /// Every relay is tested once in this many days.
+    pub rotation_days: u32,
+    /// Relays tested at least once, refused among them, never tested yet.
+    pub tested: usize,
     pub refused: usize,
-    /// No answer at their last check: neither usable nor refused.
-    pub unknown: usize,
-    /// Relays of the union never checked yet.
-    pub unchecked: usize,
-}
-
-impl ListEntry {
-    pub fn of(
-        name: &str,
-        platform: Platform,
-        source: &str,
-        csv: &str,
-        dir: &RelayDirectory,
-        changed_at: &str,
-    ) -> Self {
-        ListEntry {
-            name: name.to_owned(),
-            platform: platform.as_str().to_owned(),
-            file: format!("{name}.csv"),
-            source: source.to_owned(),
-            changed_at: changed_at.to_owned(),
-            sha256: sha256_hex(csv.as_bytes()),
-            entries: dir.len(),
-            rejected: dir.rejected(),
-            duplicates: dir.duplicates(),
-            refused_upstream: None,
-        }
-    }
+    pub untested: usize,
 }
 
 impl Manifest {
@@ -193,6 +162,37 @@ impl Manifest {
         self.generated_at = now.to_owned();
         self
     }
+}
+
+/// The app's list without the lines of the `refused` relays (normalised addresses): the
+/// other lines are kept as they are, in their order, so that the app's rules give the
+/// same choice wherever no relay was removed. Returns the list and the relays removed.
+pub fn filter(csv: &str, refused: &BTreeSet<String>) -> (String, usize) {
+    let mut out = String::with_capacity(csv.len());
+    let mut removed = BTreeSet::new();
+    for line in csv.split_inclusive('\n') {
+        let first = line.split(',').next().unwrap_or("");
+        match normalize_url(first) {
+            Some(url) if refused.contains(&url) => {
+                removed.insert(url);
+            }
+            _ => out.push_str(line),
+        }
+    }
+    (out, removed.len())
+}
+
+/// The refused relays of a report.
+pub fn refused(health: Option<&Health>) -> BTreeSet<String> {
+    health
+        .map(|h| {
+            h.relays
+                .iter()
+                .filter(|r| r.state == "refused")
+                .map(|r| r.url.clone())
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `health.json`: the last verdict on each relay of the union. Each run checks only a
@@ -445,9 +445,33 @@ mod tests {
     }
 
     #[test]
+    fn refused_relays_are_left_out_and_nothing_else_changes() {
+        let refused: BTreeSet<String> = ["wss://relay.example.org".to_owned()].into();
+        let (out, removed) = filter(ANDROID, &refused);
+        assert_eq!(removed, 1, "host and host:443 are one relay");
+        assert_eq!(
+            out,
+            "Relay URL,Latitude,Longitude\n\
+             b.example.net/inbox,51.5,-0.12\n\
+             c.example.com:7447,40.7,-74.0\n\
+             not a line\n"
+        );
+        assert_eq!(filter(IOS, &BTreeSet::new()), (IOS.to_owned(), 0));
+    }
+
+    #[test]
     fn an_unchanged_manifest_keeps_its_date() {
-        let ios = check(IOS, Platform::Ios).unwrap();
-        let entry = ListEntry::of("ios", Platform::Ios, "https://x", IOS, &ios, "t0");
+        let entry = ListEntry {
+            name: "ios".into(),
+            platform: "ios".into(),
+            file: "ios.csv".into(),
+            source: "https://x".into(),
+            sha256: sha256_hex(IOS.as_bytes()),
+            changed_at: "t0".into(),
+            relays: 3,
+            removed: 0,
+            refused_upstream: None,
+        };
         let m = Manifest {
             schema: SCHEMA,
             lists: vec![entry],
@@ -458,7 +482,7 @@ mod tests {
         let again = m.clone().stamp(Some(&first), "t2");
         assert_eq!(again.to_json(), first.to_json());
         let mut changed = m;
-        changed.lists[0].entries += 1;
+        changed.lists[0].removed += 1;
         assert_eq!(changed.stamp(Some(&first), "t3").generated_at, "t3");
         let back: Manifest = serde_json::from_str(&first.to_json()).unwrap();
         assert_eq!(back, first);
