@@ -22,6 +22,9 @@ geohash-relays = { git = "https://github.com/wvmscs/geohash-relays.git", tag = "
 geohash-relays-net = { git = "https://github.com/wvmscs/geohash-relays-net.git", tag = "v0.2.0", features = ["console", "arti"] }
 # GitHub's API, to send the lists (rustls: no OpenSSL, static musl build).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+# SQLite (Tor's directory cache, pulled in by arti) built into the program, so that the
+# static musl build needs no system library.
+libsqlite3-sys = { version = "0.38", features = ["bundled"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
