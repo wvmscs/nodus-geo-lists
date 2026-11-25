@@ -35,9 +35,10 @@ probe = false
 limit_secs = 900
 
 [publish]
-# direct: the job pushes the lists to the base branch itself. pr: one pull request, the
+# direct : the job pushes the lists to the base
+# branch itself, every day they change. pr: one pull request, the
 # lists go online when the owner merges it.
-mode = "pr"
+mode = "direct"
 repository = "wvmscs/nodusretis-org"
 base = "main"
 directory = "geohash"

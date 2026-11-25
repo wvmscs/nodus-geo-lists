@@ -203,7 +203,7 @@ mod tests {
         assert!(Config::parse(&platform).is_err());
         let never = EXAMPLE.replace("rotation_days = 7", "rotation_days = 0");
         assert!(Config::parse(&never).is_err());
-        let mode = EXAMPLE.replace("mode = \"pr\"", "mode = \"push\"");
+        let mode = EXAMPLE.replace("mode = \"direct\"", "mode = \"push\"");
         assert!(Config::parse(&mode).is_err());
     }
 }
