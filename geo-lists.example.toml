@@ -1,0 +1,47 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Settings of geo-lists. Copy to ~/.config/b2/geo-lists.toml on the lab and adjust there:
+# nothing below is written in the code.
+
+# The lists, exactly as each bitchat app downloads them. They are copied byte for byte:
+# a B2 node must choose the same relays as the apps, or the two do not meet.
+[[source]]
+name = "ios"
+platform = "ios"
+url = "https://raw.githubusercontent.com/permissionlesstech/bitchat/refs/heads/main/relays/online_relays_gps.csv"
+
+[[source]]
+name = "android"
+platform = "android"
+url = "https://raw.githubusercontent.com/permissionlesstech/georelays/main/nostr_relays.csv"
+
+[network]
+# Everything goes through Tor (the SOCKS proxy of the lab), never directly.
+tor_socks = "127.0.0.1:9050"
+
+[exclude]
+# Domain suffixes B2 does not use: "primal.net" covers relay.primal.net and
+# premium.primal.net, not antiprimal.net. Left out of union.csv and listed in the
+# manifest; the apps' lists themselves are never changed.
+domains = ["primal.net"]
+
+[check]
+# false: read each relay's NIP-11 document only. true: also write one kind 20000 test
+# event per relay (a real publication on every relay, so only on purpose).
+probe = false
+# The whole check stops after this many seconds.
+limit_secs = 900
+
+[publish]
+# Where the files go: a directory of a checkout of this repository, on a new branch,
+# then a pull request the owner merges. Never a push to the base branch.
+repository = "wvmscs/nodusretis-org"
+base = "main"
+directory = "geohash"
+branch_prefix = "geohash/"
+
+[schedule]
+# systemd OnCalendar expressions, read by scripts/geo-lists/install.sh.
+fetch = "*-*-* 05:10:00"
+check = "Mon *-*-* 05:40:00"

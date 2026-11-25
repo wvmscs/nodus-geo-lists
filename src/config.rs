@@ -1,0 +1,180 @@
+// SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The settings file (`geo-lists.example.toml`): every source, address and delay comes
+//! from it, none from the code.
+
+use std::net::SocketAddr;
+use std::path::{Path, PathBuf};
+
+use anyhow::{bail, Context, Result};
+use geohash_relays::directory::Platform;
+use serde::Deserialize;
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub source: Vec<Source>,
+    pub network: Network,
+    #[serde(default)]
+    pub exclude: Exclude,
+    pub check: Check,
+    pub publish: Publish,
+    pub schedule: Schedule,
+}
+
+/// One list, as one app downloads it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    /// Name of the list, and of its file (`<name>.csv`).
+    pub name: String,
+    /// The app whose rules read it: `ios` or `android`.
+    pub platform: String,
+    pub url: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Network {
+    /// SOCKS5 address of Tor.
+    pub tor_socks: SocketAddr,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Exclude {
+    /// Domain suffixes left out of the union and listed in the manifest.
+    #[serde(default)]
+    pub domains: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Check {
+    /// Also write a test event on every relay.
+    pub probe: bool,
+    pub limit_secs: u64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Publish {
+    pub repository: String,
+    pub base: String,
+    pub directory: String,
+    pub branch_prefix: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Schedule {
+    pub fetch: String,
+    pub check: String,
+}
+
+impl Source {
+    pub fn platform(&self) -> Result<Platform> {
+        match self.platform.as_str() {
+            "ios" => Ok(Platform::Ios),
+            "android" => Ok(Platform::Android),
+            other => bail!(
+                "source {}: platform `{other}`, expected ios or android",
+                self.name
+            ),
+        }
+    }
+
+    pub fn file(&self) -> String {
+        format!("{}.csv", self.name)
+    }
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Result<Config> {
+        let c: Config = toml::from_str(text)?;
+        if c.source.is_empty() {
+            bail!("no [[source]]");
+        }
+        let mut names = std::collections::BTreeSet::new();
+        for s in &c.source {
+            s.platform()?;
+            let ok = !s.name.is_empty()
+                && s.name
+                    .chars()
+                    .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-');
+            if !ok || matches!(s.name.as_str(), "union" | "health" | "manifest") {
+                bail!("source name `{}`: lowercase letters, digits and `-`, not union, health or manifest", s.name);
+            }
+            if !names.insert(s.name.as_str()) {
+                bail!("source `{}` given twice", s.name);
+            }
+            if !s.url.starts_with("https://") {
+                bail!("source {}: https:// address expected", s.name);
+            }
+        }
+        Ok(c)
+    }
+
+    pub fn load(path: &Path) -> Result<Config> {
+        let text = std::fs::read_to_string(path)
+            .with_context(|| format!("settings file {}", path.display()))?;
+        Config::parse(&text).with_context(|| format!("settings file {}", path.display()))
+    }
+
+    /// A setting the shell scripts need, by its `section.key` name.
+    pub fn get(&self, key: &str) -> Result<String> {
+        Ok(match key {
+            "publish.repository" => self.publish.repository.clone(),
+            "publish.base" => self.publish.base.clone(),
+            "publish.directory" => self.publish.directory.clone(),
+            "publish.branch_prefix" => self.publish.branch_prefix.clone(),
+            "schedule.fetch" => self.schedule.fetch.clone(),
+            "schedule.check" => self.schedule.check.clone(),
+            "network.tor_socks" => self.network.tor_socks.to_string(),
+            other => bail!("unknown setting `{other}`"),
+        })
+    }
+}
+
+/// `$XDG_CONFIG_HOME/b2/geo-lists.toml`, else `~/.config/b2/geo-lists.toml`.
+pub fn default_path() -> Result<PathBuf> {
+    if let Some(d) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
+        return Ok(PathBuf::from(d).join("b2/geo-lists.toml"));
+    }
+    let home = std::env::var_os("HOME").context("HOME is not set: give --config")?;
+    Ok(PathBuf::from(home).join(".config/b2/geo-lists.toml"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EXAMPLE: &str = include_str!("../geo-lists.example.toml");
+
+    #[test]
+    fn example_is_valid() {
+        let c = Config::parse(EXAMPLE).unwrap();
+        assert_eq!(c.source.len(), 2);
+        assert_eq!(c.source[0].platform().unwrap(), Platform::Ios);
+        assert_eq!(c.source[1].platform().unwrap(), Platform::Android);
+        assert_eq!(c.exclude.domains, ["primal.net"]);
+        assert_eq!(c.get("publish.directory").unwrap(), "geohash");
+        assert!(c.get("nothing").is_err());
+    }
+
+    #[test]
+    fn refuses_bad_sources() {
+        let twice = EXAMPLE.replace("name = \"android\"", "name = \"ios\"");
+        assert!(Config::parse(&twice).is_err());
+        let reserved = EXAMPLE.replace("name = \"android\"", "name = \"union\"");
+        assert!(Config::parse(&reserved).is_err());
+        let http = EXAMPLE.replace(
+            "url = \"https://raw.githubusercontent.com/permissionlesstech/georelays",
+            "url = \"http://raw.githubusercontent.com/permissionlesstech/georelays",
+        );
+        assert!(Config::parse(&http).is_err());
+        let platform = EXAMPLE.replace("platform = \"android\"", "platform = \"web\"");
+        assert!(Config::parse(&platform).is_err());
+    }
+}
