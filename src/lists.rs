@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What is published, built from the lists without any I/O: the check of a list as its
-//! app reads it, the union of the lists (one entry per server, excluded domains left
-//! out), the manifest and the health report.
+//! app reads it, the union of the lists (one entry per server), the manifest, and the
+//! health report with the part of the union each run checks.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -44,25 +44,6 @@ pub fn check(csv: &str, platform: Platform) -> Result<RelayDirectory, String> {
     Ok(dir)
 }
 
-/// Host of a normalised address, without scheme, port or path.
-fn host(url: &str) -> &str {
-    let s = server(url);
-    let s = s.split_once("://").map_or(s, |(_, h)| h);
-    if let Some(v6) = s.strip_prefix('[') {
-        return v6.split(']').next().unwrap_or(v6);
-    }
-    s.rsplit_once(':').map_or(s, |(h, _)| h)
-}
-
-/// Whether the address is in one of `domains` (the domain or one of its subdomains).
-pub fn is_excluded(url: &str, domains: &[String]) -> bool {
-    let h = host(url).trim_end_matches('.');
-    domains.iter().any(|d| {
-        let d = d.trim().trim_matches('.').to_lowercase();
-        !d.is_empty() && (h == d || h.ends_with(&format!(".{d}")))
-    })
-}
-
 /// A relay of the union.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnionRelay {
@@ -76,18 +57,14 @@ pub struct UnionRelay {
 
 /// One entry per server over every list, in address order: the smallest address of the
 /// server (the one without a path when there is one), the coordinates of the first list
-/// that names it (lists in settings order), and the lists that name it. Relays of
-/// `excluded` domains are left out.
-pub fn union(lists: &[(&str, &RelayDirectory)], excluded: &[String]) -> Vec<UnionRelay> {
+/// that names it (lists in settings order), and the lists that name it.
+pub fn union(lists: &[(&str, &RelayDirectory)]) -> Vec<UnionRelay> {
     let mut by_server: BTreeMap<String, UnionRelay> = BTreeMap::new();
     for (name, dir) in lists {
         for r in dir.relays() {
             let Some(url) = normalize_url(&r.url) else {
                 continue;
             };
-            if is_excluded(&url, excluded) {
-                continue;
-            }
             let entry = by_server
                 .entry(server(&url).to_owned())
                 .or_insert_with(|| UnionRelay {
@@ -127,9 +104,6 @@ pub struct Manifest {
     pub lists: Vec<ListEntry>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub union: Option<UnionEntry>,
-    /// Domain suffixes B2 does not use.
-    #[serde(default)]
-    pub excluded: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub health: Option<HealthEntry>,
 }
@@ -169,8 +143,10 @@ pub struct HealthEntry {
     pub checked_at: String,
     pub usable: usize,
     pub refused: usize,
-    /// No answer before the time limit: neither usable nor refused.
+    /// No answer at their last check: neither usable nor refused.
     pub unknown: usize,
+    /// Relays of the union never checked yet.
+    pub unchecked: usize,
 }
 
 impl ListEntry {
@@ -219,23 +195,30 @@ impl Manifest {
     }
 }
 
-/// `health.json`: the last check of the union's relays.
+/// `health.json`: the last verdict on each relay of the union. Each run checks only a
+/// part of the union ([`plan`]); the other relays keep their last verdict.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Health {
     pub schema: u32,
+    /// The last run.
     pub checked_at: String,
     /// Always `tor`: relays are only reached through Tor.
     pub through: String,
-    /// A test event was written on every relay.
-    pub probe: bool,
-    /// Every relay answered before the time limit.
-    pub complete: bool,
+    /// Every relay is checked once in this many runs.
+    pub rotation_days: u32,
     pub relays: Vec<RelayHealth>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RelayHealth {
     pub url: String,
+    /// The place the union gave it when it was checked: a relay that moved is checked
+    /// again first.
+    pub lat: f64,
+    pub lon: f64,
+    pub checked_at: String,
+    /// A test event was written.
+    pub probe: bool,
     /// `usable`, `refused` or `unknown` (no NIP-11 document and no probe result).
     pub state: String,
     /// Requirements of A6 not met: refusals make the relay unusable, warnings weaken it.
@@ -257,6 +240,66 @@ impl Health {
     }
 }
 
+/// The relays this run checks: `ceil(n / rotation_days)` of the union's `n`, those never
+/// checked or whose place changed first, then those checked longest ago, then by address.
+/// One run a day checks every relay once in `rotation_days` days, and a relay that comes
+/// or moves is checked within a day or two.
+pub fn plan(union: &[UnionRelay], previous: Option<&Health>, rotation_days: u32) -> Vec<String> {
+    let known: BTreeMap<&str, &RelayHealth> = previous
+        .map(|h| h.relays.iter().map(|r| (r.url.as_str(), r)).collect())
+        .unwrap_or_default();
+    let mut order: Vec<(bool, &str, &str)> = union
+        .iter()
+        .map(|u| match known.get(u.url.as_str()) {
+            Some(h) if h.lat == u.lat && h.lon == u.lon => {
+                (true, h.checked_at.as_str(), u.url.as_str())
+            }
+            _ => (false, "", u.url.as_str()),
+        })
+        .collect();
+    order.sort();
+    let days = rotation_days.max(1) as usize;
+    let size = union.len().div_ceil(days);
+    order
+        .into_iter()
+        .take(size)
+        .map(|(_, _, url)| url.to_owned())
+        .collect()
+}
+
+/// The new report: this run's verdicts, the previous ones of the relays not checked now,
+/// and nothing for the relays gone from the union.
+pub fn merge(
+    union: &[UnionRelay],
+    previous: Option<&Health>,
+    fresh: Vec<RelayHealth>,
+    now: &str,
+    rotation_days: u32,
+) -> Health {
+    let mut by_url: BTreeMap<String, RelayHealth> = previous
+        .map(|h| {
+            h.relays
+                .iter()
+                .map(|r| (r.url.clone(), r.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+    for r in fresh {
+        by_url.insert(r.url.clone(), r);
+    }
+    let in_union: BTreeSet<&str> = union.iter().map(|u| u.url.as_str()).collect();
+    Health {
+        schema: SCHEMA,
+        checked_at: now.to_owned(),
+        through: "tor".into(),
+        rotation_days,
+        relays: by_url
+            .into_values()
+            .filter(|r| in_union.contains(r.url.as_str()))
+            .collect(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,37 +308,42 @@ mod tests {
         relay.example.org,48.85,2.35\n\
         RELAY.example.org:443,48.85,2.35\n\
         relay.primal.net,43.6532,-79.3832\n\
-        antiprimal.net,43.6532,-79.3832\n\
         b.example.net,51.5,-0.12\n";
     const ANDROID: &str = "Relay URL,Latitude,Longitude\n\
         relay.example.org,48.8,2.3\n\
         relay.example.org:443,48.8,2.3\n\
         b.example.net/inbox,51.5,-0.12\n\
-        premium.primal.net,43.6532,-79.3832\n\
         c.example.com:7447,40.7,-74.0\n\
         not a line\n";
 
-    fn primal() -> Vec<String> {
-        vec!["primal.net".into()]
+    fn relay(url: &str, lat: f64, checked_at: &str) -> RelayHealth {
+        RelayHealth {
+            url: url.into(),
+            lat,
+            lon: 0.0,
+            checked_at: checked_at.into(),
+            probe: false,
+            state: "usable".into(),
+            refusals: vec![],
+            warnings: vec![],
+        }
     }
 
-    #[test]
-    fn exclusion_is_by_domain() {
-        let d = primal();
-        assert!(is_excluded("wss://relay.primal.net", &d));
-        assert!(is_excluded("wss://premium.primal.net:4443/x", &d));
-        assert!(is_excluded("wss://primal.net", &d));
-        assert!(!is_excluded("wss://antiprimal.net", &d));
-        assert!(!is_excluded("wss://primal.network", &d));
-        assert!(!is_excluded("wss://relay.example.org", &[]));
+    fn unit(url: &str, lat: f64) -> UnionRelay {
+        UnionRelay {
+            url: url.into(),
+            lat,
+            lon: 0.0,
+            lists: BTreeSet::new(),
+        }
     }
 
     #[test]
     fn lists_are_checked_as_the_apps_do() {
         let ios = check(IOS, Platform::Ios).unwrap();
-        assert_eq!((ios.len(), ios.duplicates(), ios.rejected()), (4, 1, 0));
+        assert_eq!((ios.len(), ios.duplicates(), ios.rejected()), (3, 1, 0));
         let android = check(ANDROID, Platform::Android).unwrap();
-        assert_eq!((android.len(), android.rejected()), (5, 1));
+        assert_eq!((android.len(), android.rejected()), (4, 1));
         let conflict = "relay.example.org,48.85,2.35\nrelay.example.org,10,10\n";
         assert!(check(conflict, Platform::Ios)
             .unwrap_err()
@@ -308,29 +356,92 @@ mod tests {
     fn union_has_one_entry_per_server() {
         let ios = check(IOS, Platform::Ios).unwrap();
         let android = check(ANDROID, Platform::Android).unwrap();
-        let u = union(&[("ios", &ios), ("android", &android)], &primal());
+        let u = union(&[("ios", &ios), ("android", &android)]);
         let urls: Vec<&str> = u.iter().map(|r| r.url.as_str()).collect();
         assert_eq!(
             urls,
             [
-                "wss://antiprimal.net",
                 "wss://b.example.net",
                 "wss://c.example.com:7447",
                 "wss://relay.example.org",
+                "wss://relay.primal.net",
             ]
         );
-        let paris = &u[3];
+        let paris = &u[2];
         assert_eq!(
             (paris.lat, paris.lon),
             (48.85, 2.35),
             "the first list's place"
         );
         assert_eq!(paris.lists.len(), 2);
-        assert_eq!(u[2].lists.iter().collect::<Vec<_>>(), ["android"]);
+        assert_eq!(u[1].lists.iter().collect::<Vec<_>>(), ["android"]);
         let csv = union_csv(&u);
-        assert!(csv.starts_with("Relay URL,Latitude,Longitude\nantiprimal.net,43.6532,-79.3832\n"));
+        assert!(csv.starts_with("Relay URL,Latitude,Longitude\nb.example.net,51.5,-0.12\n"));
         // The union reads back as a valid list, with the same servers.
         assert_eq!(check(&csv, Platform::Ios).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn each_run_checks_a_part_new_and_moved_first() {
+        let u: Vec<UnionRelay> = (0..14)
+            .map(|i| unit(&format!("wss://r{i:02}"), 1.0))
+            .collect();
+        // Nothing checked yet: 2 a day, by address.
+        assert_eq!(plan(&u, None, 7), ["wss://r00", "wss://r01"]);
+        assert_eq!(plan(&u, None, 1).len(), 14);
+        assert_eq!(plan(&u[..13], None, 7).len(), 2, "rounded up");
+        // r00..r12 checked, r13 never, r05 moved since its check: those two first.
+        let prev = Health {
+            schema: SCHEMA,
+            checked_at: "d5".into(),
+            through: "tor".into(),
+            rotation_days: 7,
+            relays: (0..13)
+                .map(|i| {
+                    relay(
+                        &format!("wss://r{i:02}"),
+                        if i == 5 { 2.0 } else { 1.0 },
+                        "d5",
+                    )
+                })
+                .collect(),
+        };
+        assert_eq!(plan(&u, Some(&prev), 7), ["wss://r05", "wss://r13"]);
+        // Everything known and in place: the checks longest ago first.
+        let mut full = prev.clone();
+        full.relays[5].lat = 1.0;
+        full.relays.push(relay("wss://r13", 1.0, "d5"));
+        full.relays[10].checked_at = "d1".into();
+        full.relays[3].checked_at = "d2".into();
+        assert_eq!(plan(&u, Some(&full), 7), ["wss://r10", "wss://r03"]);
+        // A relay gone from the union is dropped; a fresh verdict replaces the old one.
+        let h = merge(
+            &u[1..],
+            Some(&full),
+            vec![relay("wss://r06", 1.0, "d10")],
+            "d10",
+            7,
+        );
+        assert_eq!(h.relays.len(), 13);
+        assert!(h.relays.iter().all(|r| r.url != "wss://r00"));
+        assert_eq!(
+            h.relays
+                .iter()
+                .find(|r| r.url == "wss://r06")
+                .unwrap()
+                .checked_at,
+            "d10"
+        );
+        assert_eq!(
+            h.relays
+                .iter()
+                .find(|r| r.url == "wss://r07")
+                .unwrap()
+                .checked_at,
+            "d5"
+        );
+        let back: Health = serde_json::from_str(&h.to_json()).unwrap();
+        assert_eq!(back, h);
     }
 
     #[test]
@@ -340,7 +451,6 @@ mod tests {
         let m = Manifest {
             schema: SCHEMA,
             lists: vec![entry],
-            excluded: primal(),
             ..Manifest::default()
         };
         let first = m.clone().stamp(None, "t1");
@@ -348,30 +458,26 @@ mod tests {
         let again = m.clone().stamp(Some(&first), "t2");
         assert_eq!(again.to_json(), first.to_json());
         let mut changed = m;
-        changed.excluded.clear();
+        changed.lists[0].entries += 1;
         assert_eq!(changed.stamp(Some(&first), "t3").generated_at, "t3");
         let back: Manifest = serde_json::from_str(&first.to_json()).unwrap();
         assert_eq!(back, first);
     }
 
     /// The frozen lists B2 embeds today (crates/b2-geohash/lists): both valid, and their
-    /// union keeps every server but the excluded ones.
+    /// union reads back with every server once.
     #[test]
     fn real_lists() {
         let ios_csv = include_str!("../../../crates/b2-geohash/lists/ios-online_relays_gps.csv");
         let android_csv = include_str!("../../../crates/b2-geohash/lists/android-nostr_relays.csv");
         let ios = check(ios_csv, Platform::Ios).unwrap();
         let android = check(android_csv, Platform::Android).unwrap();
-        let all = union(&[("ios", &ios), ("android", &android)], &[]);
-        let kept = union(&[("ios", &ios), ("android", &android)], &primal());
-        let primal_servers = all.iter().filter(|r| r.url.ends_with("primal.net")).count();
-        assert_eq!(primal_servers, 3, "relay., premium. and antiprimal.net");
-        assert_eq!(kept.len(), all.len() - 2, "antiprimal.net stays");
-        assert!(kept.iter().all(|r| !is_excluded(&r.url, &primal())));
+        let all = union(&[("ios", &ios), ("android", &android)]);
         assert!(all.len() > ios.len().max(android.len()) / 2);
         assert_eq!(
-            check(&union_csv(&kept), Platform::Ios).unwrap().len(),
-            kept.len()
+            check(&union_csv(&all), Platform::Ios).unwrap().len(),
+            all.len()
         );
+        assert_eq!(plan(&all, None, 7).len(), all.len().div_ceil(7));
     }
 }

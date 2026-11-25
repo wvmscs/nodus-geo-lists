@@ -6,8 +6,9 @@
 //!
 //! - `fetch`: downloads each app's list, keeps it byte for byte when the app would take
 //!   it (else keeps the previous one, as the app does), writes the union and the manifest.
-//! - `check`: reads the NIP-11 document of every relay of the union (and writes a test
-//!   event when the settings ask for it), writes `health.json`.
+//! - `check`: checks a part of the union (1/`rotation_days`, new or moved relays first,
+//!   then the oldest checks) with A6 of geohash-relays: NIP-11 document, and a test event
+//!   when the settings ask for it. Updates `health.json`, which keeps every verdict.
 //! - `get`: prints one setting, for the scripts of `scripts/geo-lists/`.
 //!
 //! Nothing is published here: `scripts/geo-lists/run.sh` proposes the files as a pull
@@ -159,7 +160,7 @@ async fn fetch(config: &Config, out: &Path) -> Result<()> {
         dirs.push((s.name.clone(), dir));
     }
     let named: Vec<(&str, &RelayDirectory)> = dirs.iter().map(|(n, d)| (n.as_str(), d)).collect();
-    let union = lists::union(&named, &config.exclude.domains);
+    let union = lists::union(&named);
     let union_csv = lists::union_csv(&union);
     write_if_changed(&out.join(lists::UNION), &union_csv)?;
     println!("union: {} servers", union.len());
@@ -172,7 +173,6 @@ async fn fetch(config: &Config, out: &Path) -> Result<()> {
             sha256: lists::sha256_hex(union_csv.as_bytes()),
             servers: union.len(),
         }),
-        excluded: config.exclude.domains.clone(),
         health: previous.as_ref().and_then(|m| m.health.clone()),
     }
     .stamp(previous.as_ref(), &stamp);
@@ -186,15 +186,27 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
         bail!("no manifest.json in {}: run fetch first", out.display());
     };
     let csv = read_opt(&out.join(lists::UNION))?.context("no union.csv: run fetch first")?;
-    let relays: Vec<String> = RelayDirectory::parse(&csv, Platform::Ios)
+    let union: Vec<lists::UnionRelay> = RelayDirectory::parse(&csv, Platform::Ios)
         .relays()
         .iter()
-        .map(|r| r.url.clone())
+        .map(|r| lists::UnionRelay {
+            url: r.url.clone(),
+            lat: r.lat,
+            lon: r.lon,
+            lists: Default::default(),
+        })
         .collect();
+    let old: Option<Health> = match read_opt(&out.join(lists::HEALTH))? {
+        Some(text) => Some(serde_json::from_str(&text).context("health.json")?),
+        None => None,
+    };
+    let days = config.check.rotation_days;
+    let batch = lists::plan(&union, old.as_ref(), days);
     let socks = tor(config).await?;
     println!(
-        "checking {} relays through Tor{}",
-        relays.len(),
+        "checking {} of {} relays through Tor (1/{days} of the union){}",
+        batch.len(),
+        union.len(),
         if config.check.probe {
             ", with a test event each"
         } else {
@@ -202,42 +214,47 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
         }
     );
     let (prober, complete) = geohash_relays_net::qualify::run(
-        relays,
+        batch,
         socks,
         config.check.probe,
         Duration::from_secs(config.check.limit_secs),
     )
     .await;
+    if !complete {
+        println!("time limit reached: relays without an answer are marked unknown");
+    }
     let checked_at = now();
-    let report = Health {
-        schema: lists::SCHEMA,
-        checked_at: checked_at.clone(),
-        through: "tor".into(),
-        probe: config.check.probe,
-        complete,
-        relays: prober
-            .qualification()
-            .verdicts
-            .iter()
-            .map(|(url, v)| {
-                let state = if !v.usable() {
-                    "refused"
-                } else if v.probed || prober.nip11_of(url).is_some() {
-                    "usable"
-                } else {
-                    "unknown"
-                };
-                let describe =
-                    |f: &geohash_relays::a6::Finding| format!("{} {f:?}", f.requirement());
-                RelayHealth {
-                    url: url.clone(),
-                    state: state.into(),
-                    refusals: v.refusals.iter().map(describe).collect(),
-                    warnings: v.warnings.iter().map(describe).collect(),
-                }
-            })
-            .collect(),
-    };
+    let place: std::collections::BTreeMap<&str, (f64, f64)> = union
+        .iter()
+        .map(|u| (u.url.as_str(), (u.lat, u.lon)))
+        .collect();
+    let fresh: Vec<RelayHealth> = prober
+        .qualification()
+        .verdicts
+        .iter()
+        .map(|(url, v)| {
+            let state = if !v.usable() {
+                "refused"
+            } else if v.probed || prober.nip11_of(url).is_some() {
+                "usable"
+            } else {
+                "unknown"
+            };
+            let describe = |f: &geohash_relays::a6::Finding| format!("{} {f:?}", f.requirement());
+            let (lat, lon) = place.get(url.as_str()).copied().unwrap_or_default();
+            RelayHealth {
+                url: url.clone(),
+                lat,
+                lon,
+                checked_at: checked_at.clone(),
+                probe: config.check.probe,
+                state: state.into(),
+                refusals: v.refusals.iter().map(describe).collect(),
+                warnings: v.warnings.iter().map(describe).collect(),
+            }
+        })
+        .collect();
+    let report = lists::merge(&union, old.as_ref(), fresh, &checked_at, days);
     let json = report.to_json();
     write_if_changed(&out.join(lists::HEALTH), &json)?;
     let (usable, refused, unknown) = (
@@ -245,7 +262,10 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
         report.count("refused"),
         report.count("unknown"),
     );
-    println!("usable {usable}, refused {refused}, no answer {unknown}");
+    let unchecked = union.len() - report.relays.len();
+    println!(
+        "usable {usable}, refused {refused}, no answer {unknown}, not checked yet {unchecked}"
+    );
     let manifest = Manifest {
         health: Some(HealthEntry {
             file: lists::HEALTH.into(),
@@ -254,6 +274,7 @@ async fn check(config: &Config, out: &Path) -> Result<()> {
             usable,
             refused,
             unknown,
+            unchecked,
         }),
         ..previous.clone()
     }

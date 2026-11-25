@@ -16,8 +16,6 @@ use serde::Deserialize;
 pub struct Config {
     pub source: Vec<Source>,
     pub network: Network,
-    #[serde(default)]
-    pub exclude: Exclude,
     pub check: Check,
     pub publish: Publish,
     pub schedule: Schedule,
@@ -41,19 +39,14 @@ pub struct Network {
     pub tor_socks: SocketAddr,
 }
 
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Exclude {
-    /// Domain suffixes left out of the union and listed in the manifest.
-    #[serde(default)]
-    pub domains: Vec<String>,
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
-    /// Also write a test event on every relay.
+    /// Also write a test event on every relay checked.
     pub probe: bool,
+    /// The union is checked by parts: each run checks 1/`rotation_days` of it, so that
+    /// every relay is checked once in that many runs (one run a day).
+    pub rotation_days: u32,
     pub limit_secs: u64,
 }
 
@@ -93,6 +86,9 @@ impl Source {
 impl Config {
     pub fn parse(text: &str) -> Result<Config> {
         let c: Config = toml::from_str(text)?;
+        if c.check.rotation_days == 0 {
+            bail!("[check] rotation_days must be at least 1");
+        }
         if c.source.is_empty() {
             bail!("no [[source]]");
         }
@@ -158,7 +154,7 @@ mod tests {
         assert_eq!(c.source.len(), 2);
         assert_eq!(c.source[0].platform().unwrap(), Platform::Ios);
         assert_eq!(c.source[1].platform().unwrap(), Platform::Android);
-        assert_eq!(c.exclude.domains, ["primal.net"]);
+        assert_eq!(c.check.rotation_days, 7);
         assert_eq!(c.get("publish.directory").unwrap(), "geohash");
         assert!(c.get("nothing").is_err());
     }
@@ -176,5 +172,7 @@ mod tests {
         assert!(Config::parse(&http).is_err());
         let platform = EXAMPLE.replace("platform = \"android\"", "platform = \"web\"");
         assert!(Config::parse(&platform).is_err());
+        let never = EXAMPLE.replace("rotation_days = 7", "rotation_days = 0");
+        assert!(Config::parse(&never).is_err());
     }
 }
