@@ -7,66 +7,65 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Keeps up to date the geohash relay lists that B2 nodes read from the public repository
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (directory `geohash/`),
-instead of the copies frozen in `crates/b2-geohash/lists/`. It runs once a day, through
-Tor, on a server dedicated to it; the lab is only used to test it during development. Nodes
-test nothing: they receive lists already sorted.
+instead of the copies frozen in `crates/b2-geohash/lists/`. One static program with Tor
+inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day by the
+owner's server. Nodes test nothing: they receive lists already sorted.
 
-French version: [README.fr.md](README.fr.md).
+French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INSTALL.fr.md)
+([INSTALL.md](INSTALL.md)).
 
-## What a daily run does
+## A daily run
 
-1. **Fetch**: downloads each bitchat app's list where the app downloads it (iOS:
-   `relays/online_relays_gps.csv` of bitchat; Android: `nostr_relays.csv` of georelays).
-   A list the app would refuse (no relay, an iOS host at two places) is ignored and the
-   previous one kept, as the app does.
-2. **Test**: tests **one seventh** of the relays (`rotation_days`), those that are new
-   or moved first, then those tested longest ago: every relay once a week, without
-   flooding the hosts. The test is A6 of [geohash-relays](https://github.com/wvmscs/geohash-relays)
-   run by [geohash-relays-net](https://github.com/wvmscs/geohash-relays-net): does the relay
-   accept B2's connections (NIP-11 document: R1, R2, R5 to R9 refuse; a kind 20000 test
-   event only if `[check] probe = true`). Every relay's last verdict is kept on the server.
-3. **Publish**: writes each app's list **without the relays that refuse B2**, every other
-   line unchanged and in its order, and `manifest.json`. A node applies the app's rule
-   (5 nearest relays) to it: where nothing was removed it chooses exactly the app's
-   relays, so it meets bitchat users; where a relay was removed it takes the next one,
-   which keeps B2-B2 traffic going. A relay that no longer accepts B2 thus drops out by
-   itself. The raw lists are not published: a relay that refuses B2 is of no use to a
-   node, even to reach bitchat users.
-4. **Send**: when a file changed, `scripts/geo-lists/run.sh` pushes it to nodusretis-org
-   (`[publish] mode = "direct"`) or proposes it as one pull request (`"pr"`).
+1. **Fetch** each bitchat app's list where the app downloads it (iOS:
+   `relays/online_relays_gps.csv` of bitchat; Android: `nostr_relays.csv` of georelays),
+   through Tor. A list the app would refuse (no relay, an iOS host at two places) is
+   ignored and the previous one kept, as the app does.
+2. **Test** one seventh of the relays (`rotation_days`), new or moved ones first, then
+   those tested longest ago: every relay once a week, without flooding the hosts. The
+   test is A6 of [geohash-relays](https://github.com/wvmscs/geohash-relays), run by
+   [geohash-relays-net](https://github.com/wvmscs/geohash-relays-net): does the relay
+   accept B2's connections (NIP-11 document; a kind 20000 test event only if
+   `[check] probe = true`). Every relay's last verdict is kept in the working directory.
+3. **Sort**: each app's list **without the relays that refuse B2**, every other line
+   unchanged and in its order, and `manifest.json`. A node applies the app's rule (5
+   nearest relays): where nothing was removed it chooses the app's relays and meets
+   bitchat users; where a relay was removed it takes the next one, which keeps B2-B2
+   going. A relay that no longer accepts B2 drops out by itself.
+4. **Send** the files to the publication repository as one commit, with GitHub's API,
+   when the manifest differs from the last one sent (online every day they change).
 
 ## Files published in `geohash/`
 
 | File | Contents |
 | --- | --- |
-| `ios.csv`, `android.csv` | Each app's list without the relays that refuse B2 (one file per `[[source]]`, named after it). |
+| `ios.csv`, `android.csv` | Each app's list without the relays that refuse B2 (one file per `[[source]]`). |
 | `manifest.json` | Read first by a node: per list its SHA-256, when it last changed, relays kept and removed; the state of the tests. `schema` is 1. |
 
-A run that finds nothing new changes nothing.
+How a node reads them (agreed with the node's side): read `manifest.json`, download a list
+only when its SHA-256 changed, check it, keep the last valid copy, else use the embedded
+list; through Tor when Tor is on, never falling back to a direct connection.
 
-How a node reads them (agreed with the node's side): read `manifest.json` (address in the
-node's settings), download a list only when its SHA-256 changed, check it, keep the last
-valid copy, else use the embedded list; through Tor when Tor is on, never falling back to
-a direct connection.
+## Program
 
-## Settings and setup on the dedicated server
+| Command | Does |
+| --- | --- |
+| `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the package's `geo-lists` service). |
+| `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`. |
+| `geo-lists settings` | Checks the settings and says where things are. |
 
-Nothing is written in the code: sources, Tor address, working directory, test,
-publication and time are in `~/.config/b2/geo-lists.toml`, created from
-[`geo-lists.example.toml`](geo-lists.example.toml). The server has its own GitHub token,
-in `~/.config/b2/geo-lists.env` (`GH_TOKEN=`, Contents and Pull requests read/write on
-nodusretis-org only).
+Everything comes from the settings file ([`package/geo-lists.toml`](package/geo-lists.toml),
+installed as `/etc/geo-lists/geo-lists.toml`); the GitHub token from the environment
+(`GH_TOKEN`, `/etc/geo-lists/geo-lists.env`). Tor: inside the program, or a running Tor
+(`[network] tor_socks`); lists and relays are never reached directly. GitHub's API is
+reached directly.
 
-The server needs Linux with systemd, git, gh and a Tor SOCKS proxy, and Rust once to
-build. From a checkout of this repository on it: `bash scripts/geo-lists/install.sh`
-installs the job (`~/.local/bin/geo-lists`, `~/.local/share/geo-lists/run.sh`) and its
-daily timer; after that the server needs no access to this repository.
+## Building and testing (the lab only)
 
-Development test on the lab: the build of the lab (one run, with
-the lab's token of `~/.config/b2/veille.env`).
+the build of the lab:
+builds the packages (`package/build.sh`: `cargo zigbuild`, musl, x86_64 and aarch64; `.deb`
+and `.tar.gz`; `SHA256SUMS`) and runs the program once on the lab without sending.
+`geo-lists,release` also puts the packages in a draft release of this repository for the
+owner. the lab never runs the production.
 
-## Tests
-
-`cargo test` (offline): settings, the apps' rules on small lists, the union on the lists
-embedded in `b2-geohash`, the part tested by each run, the removal of refused relays, an
-unchanged manifest.
+`cargo test` (offline): settings, the apps' rules, the part tested by each run, the removal
+of refused relays, an unchanged manifest, the GitHub commit against a fake server.

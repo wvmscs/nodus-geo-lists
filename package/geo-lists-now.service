@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# One run of geo-lists now: sudo systemctl start geo-lists-now
+# Its messages: journalctl -u geo-lists-now
+[Unit]
+Description=Geohash relay lists for B2 nodes (one run now)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/geo-lists --config /etc/geo-lists/geo-lists.toml run
+EnvironmentFile=-/etc/geo-lists/geo-lists.env
+DynamicUser=yes
+StateDirectory=geo-lists
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes

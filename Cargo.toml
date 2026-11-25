@@ -10,22 +10,24 @@ license = "GPL-3.0-or-later"
 publish = false
 description = "Fetches the bitchat apps' geohash relay lists, checks the relays and prepares them for wvmscs/nodusretis-org"
 
-# Own workspace, outside the B2 one: it runs on the server that keeps the lists, and its dependencies (Tor
-# client side, WebSocket) are not those of the node.
+# Own workspace, outside the B2 one: it runs on the server that keeps the lists, and its
+# dependencies are not those of the node.
 [workspace]
 
 [dependencies]
 # The apps' rules (parse, normalise, one entry per server) and A6 (relay requirements).
 geohash-relays = { git = "https://github.com/wvmscs/geohash-relays.git", tag = "strategies-2026.11.05" }
 # Download through Tor and the A6 run (NIP-11, optional write test). Feature `console`:
-# Tor mandatory, never a direct connection.
-geohash-relays-net = { git = "https://github.com/wvmscs/geohash-relays-net.git", tag = "v0.2.0", features = ["console"] }
+# Tor mandatory, never a direct connection; `arti`: Tor inside the program.
+geohash-relays-net = { git = "https://github.com/wvmscs/geohash-relays-net.git", tag = "v0.2.0", features = ["console", "arti"] }
+# GitHub's API, to send the lists (rustls: no OpenSSL, static musl build).
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "signal"] }
 toml = "0.8"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

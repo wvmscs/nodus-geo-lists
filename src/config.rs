@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The settings file (`geo-lists.example.toml`): every source, address and delay comes
-//! from it, none from the code.
+//! The settings file (`package/geo-lists.toml`): every source, address, time and delay
+//! comes from it, none from the code. The GitHub token comes from the environment
+//! (`GH_TOKEN`), never from this file.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -11,10 +12,14 @@ use anyhow::{bail, Context, Result};
 use geohash_relays::directory::Platform;
 use serde::Deserialize;
 
+/// Where the installed package keeps its settings.
+pub const SYSTEM_PATH: &str = "/etc/geo-lists/geo-lists.toml";
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub source: Vec<Source>,
+    #[serde(default)]
     pub network: Network,
     pub paths: Paths,
     pub check: Check,
@@ -33,28 +38,28 @@ pub struct Source {
     pub url: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
-    /// SOCKS5 address of Tor.
-    pub tor_socks: SocketAddr,
+    /// SOCKS5 address of a Tor already running; absent: Tor inside the program (Arti).
+    pub tor_socks: Option<SocketAddr>,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Paths {
-    /// Working files kept between runs, never published: the apps' lists as
-    /// downloaded, the union and every relay's last verdict. `~/` is the home directory.
+    /// Working files kept between runs, never published: the apps' lists as downloaded,
+    /// the relays' verdicts, the last lists sent, Tor's state. `~/` is the home directory.
     pub state: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Check {
-    /// Also write a test event on every relay checked.
+    /// Also write a test event on every relay tested.
     pub probe: bool,
-    /// The union is checked by parts: each run checks 1/`rotation_days` of it, so that
-    /// every relay is checked once in that many runs (one run a day).
+    /// Each run tests 1/`rotation_days` of the relays, so that every relay is tested once
+    /// in that many runs (one run a day).
     pub rotation_days: u32,
     pub limit_secs: u64,
 }
@@ -62,20 +67,21 @@ pub struct Check {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Publish {
-    /// `direct`: the job pushes the new files to the base branch itself (a standing
-    /// agreement). `pr`: one pull request, published when the owner merges it.
-    pub mode: String,
+    /// GitHub's API.
+    pub api: String,
     pub repository: String,
-    pub base: String,
-    pub directory: String,
     pub branch: String,
+    pub directory: String,
+    /// Author of the commits.
+    pub author_name: String,
+    pub author_email: String,
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
-    /// When the daily run starts (systemd OnCalendar).
-    pub run: String,
+    /// Time of the daily run, `HH:MM`, in UTC (`geo-lists serve`).
+    pub daily_at_utc: String,
 }
 
 impl Source {
@@ -95,14 +101,36 @@ impl Source {
     }
 }
 
+impl Schedule {
+    /// (hour, minute) of the daily run.
+    pub fn time(&self) -> Result<(u8, u8)> {
+        let bad = || {
+            anyhow::anyhow!(
+                "[schedule] daily_at_utc: HH:MM expected, not `{}`",
+                self.daily_at_utc
+            )
+        };
+        let (h, m) = self.daily_at_utc.split_once(':').ok_or_else(bad)?;
+        let (h, m): (u8, u8) = (h.parse().map_err(|_| bad())?, m.parse().map_err(|_| bad())?);
+        if h > 23 || m > 59 {
+            return Err(bad());
+        }
+        Ok((h, m))
+    }
+}
+
 impl Config {
     pub fn parse(text: &str) -> Result<Config> {
         let c: Config = toml::from_str(text)?;
-        if !matches!(c.publish.mode.as_str(), "direct" | "pr") {
-            bail!("[publish] mode: direct or pr");
-        }
         if c.check.rotation_days == 0 {
             bail!("[check] rotation_days must be at least 1");
+        }
+        c.schedule.time()?;
+        if !c.publish.api.starts_with("https://") {
+            bail!("[publish] api: https:// address expected");
+        }
+        if c.publish.repository.split('/').count() != 2 {
+            bail!("[publish] repository: owner/name expected");
         }
         if c.source.is_empty() {
             bail!("no [[source]]");
@@ -114,8 +142,11 @@ impl Config {
                 && s.name
                     .chars()
                     .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '-');
-            if !ok || matches!(s.name.as_str(), "union" | "health" | "manifest") {
-                bail!("source name `{}`: lowercase letters, digits and `-`, not union, health or manifest", s.name);
+            if !ok || s.name == "manifest" {
+                bail!(
+                    "source name `{}`: lowercase letters, digits and `-`, not manifest",
+                    s.name
+                );
             }
             if !names.insert(s.name.as_str()) {
                 bail!("source `{}` given twice", s.name);
@@ -133,23 +164,6 @@ impl Config {
         Config::parse(&text).with_context(|| format!("settings file {}", path.display()))
     }
 
-    /// A setting the shell scripts need, by its `section.key` name.
-    pub fn get(&self, key: &str) -> Result<String> {
-        Ok(match key {
-            "publish.repository" => self.publish.repository.clone(),
-            "publish.base" => self.publish.base.clone(),
-            "publish.directory" => self.publish.directory.clone(),
-            "publish.branch" => self.publish.branch.clone(),
-            "publish.mode" => self.publish.mode.clone(),
-            "schedule.run" => self.schedule.run.clone(),
-            "paths.state" => self.state_dir()?.display().to_string(),
-            "network.tor_socks" => self.network.tor_socks.to_string(),
-            other => bail!("unknown setting `{other}`"),
-        })
-    }
-}
-
-impl Config {
     /// `[paths] state`, with `~/` replaced by the home directory.
     pub fn state_dir(&self) -> Result<PathBuf> {
         match self.paths.state.strip_prefix("~/") {
@@ -162,8 +176,12 @@ impl Config {
     }
 }
 
-/// `$XDG_CONFIG_HOME/b2/geo-lists.toml`, else `~/.config/b2/geo-lists.toml`.
+/// The settings file: `/etc/geo-lists/geo-lists.toml` when the package is installed, else
+/// `$XDG_CONFIG_HOME/b2/geo-lists.toml` or `~/.config/b2/geo-lists.toml`.
 pub fn default_path() -> Result<PathBuf> {
+    if Path::new(SYSTEM_PATH).exists() {
+        return Ok(PathBuf::from(SYSTEM_PATH));
+    }
     if let Some(d) = std::env::var_os("XDG_CONFIG_HOME").filter(|d| !d.is_empty()) {
         return Ok(PathBuf::from(d).join("b2/geo-lists.toml"));
     }
@@ -175,7 +193,7 @@ pub fn default_path() -> Result<PathBuf> {
 mod tests {
     use super::*;
 
-    const EXAMPLE: &str = include_str!("../geo-lists.example.toml");
+    const EXAMPLE: &str = include_str!("../package/geo-lists.toml");
 
     #[test]
     fn example_is_valid() {
@@ -184,26 +202,40 @@ mod tests {
         assert_eq!(c.source[0].platform().unwrap(), Platform::Ios);
         assert_eq!(c.source[1].platform().unwrap(), Platform::Android);
         assert_eq!(c.check.rotation_days, 7);
-        assert_eq!(c.get("publish.directory").unwrap(), "geohash");
-        assert!(c.get("nothing").is_err());
+        assert_eq!(
+            c.network.tor_socks, None,
+            "Tor inside the program by default"
+        );
+        assert_eq!(c.schedule.time().unwrap(), (5, 10));
+        assert_eq!(c.state_dir().unwrap(), PathBuf::from("/var/lib/geo-lists"));
     }
 
     #[test]
-    fn refuses_bad_sources() {
-        let twice = EXAMPLE.replace("name = \"android\"", "name = \"ios\"");
-        assert!(Config::parse(&twice).is_err());
-        let reserved = EXAMPLE.replace("name = \"android\"", "name = \"union\"");
-        assert!(Config::parse(&reserved).is_err());
-        let http = EXAMPLE.replace(
-            "url = \"https://raw.githubusercontent.com/permissionlesstech/georelays",
-            "url = \"http://raw.githubusercontent.com/permissionlesstech/georelays",
+    fn refuses_bad_settings() {
+        let bad = [
+            ("name = \"android\"", "name = \"ios\""),
+            ("name = \"android\"", "name = \"manifest\""),
+            (
+                "url = \"https://raw.githubusercontent.com/permissionlesstech/georelays",
+                "url = \"http://raw.githubusercontent.com/permissionlesstech/georelays",
+            ),
+            ("platform = \"android\"", "platform = \"web\""),
+            ("rotation_days = 7", "rotation_days = 0"),
+            ("daily_at_utc = \"05:10\"", "daily_at_utc = \"25:10\""),
+            ("daily_at_utc = \"05:10\"", "daily_at_utc = \"5h10\""),
+            (
+                "repository = \"wvmscs/nodusretis-org\"",
+                "repository = \"nodusretis-org\"",
+            ),
+        ];
+        for (from, to) in bad {
+            assert!(EXAMPLE.contains(from), "{from}");
+            assert!(Config::parse(&EXAMPLE.replace(from, to)).is_err(), "{to}");
+        }
+        let socks = EXAMPLE.replace(
+            "# tor_socks = \"127.0.0.1:9050\"",
+            "tor_socks = \"127.0.0.1:9050\"",
         );
-        assert!(Config::parse(&http).is_err());
-        let platform = EXAMPLE.replace("platform = \"android\"", "platform = \"web\"");
-        assert!(Config::parse(&platform).is_err());
-        let never = EXAMPLE.replace("rotation_days = 7", "rotation_days = 0");
-        assert!(Config::parse(&never).is_err());
-        let mode = EXAMPLE.replace("mode = \"direct\"", "mode = \"push\"");
-        assert!(Config::parse(&mode).is_err());
+        assert!(Config::parse(&socks).unwrap().network.tor_socks.is_some());
     }
 }

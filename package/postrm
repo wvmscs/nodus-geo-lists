@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -e
+if [ "$1" = purge ]; then
+    rm -f /etc/geo-lists/geo-lists.env
+    rm -rf /var/lib/geo-lists /var/lib/private/geo-lists
+fi
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload || true
+fi
+exit 0

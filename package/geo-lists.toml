@@ -1,8 +1,10 @@
 # SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Settings of geo-lists. Copied to ~/.config/b2/geo-lists.toml on the server
-# that runs the job (scripts/geo-lists/install.sh) when missing; adjust there: nothing below is written in the code.
+# Settings of geo-lists, installed as /etc/geo-lists/geo-lists.toml. Nothing below is
+# written in the program. The GitHub token is not here: it goes in
+# /etc/geo-lists/geo-lists.env (GH_TOKEN=...).
+# After a change: sudo systemctl restart geo-lists
 
 # The lists, exactly where each bitchat app downloads them.
 [[source]]
@@ -16,12 +18,14 @@ platform = "android"
 url = "https://raw.githubusercontent.com/permissionlesstech/georelays/main/nostr_relays.csv"
 
 [network]
-# Everything goes through Tor (a SOCKS proxy on the server), never directly.
-tor_socks = "127.0.0.1:9050"
+# Lists and relays are always reached through Tor, never directly. By default Tor runs
+# inside the program (nothing else to install). To use a Tor already running on the
+# server instead, give its SOCKS address:
+# tor_socks = "127.0.0.1:9050"
 
 [paths]
-# Working files kept between runs on the server, never published.
-state = "~/.local/state/b2/geo-lists"
+# Working files kept between runs (lists as downloaded, verdicts, Tor's state).
+state = "/var/lib/geo-lists"
 
 [check]
 # Testing costs the relays' hosts: each run tests only 1/rotation_days of the relays,
@@ -35,16 +39,14 @@ probe = false
 limit_secs = 900
 
 [publish]
-# direct : the job pushes the lists to the base
-# branch itself, every day they change. pr: one pull request, the
-# lists go online when the owner merges it.
-mode = "direct"
+# Where the sorted lists go, every day they change .
+api = "https://api.github.com"
 repository = "wvmscs/nodusretis-org"
-base = "main"
+branch = "main"
 directory = "geohash"
-# Branch of the pull request (mode pr).
-branch = "geohash/update"
+author_name = "geo-lists"
+author_email = "geo-lists@users.noreply.github.com"
 
 [schedule]
-# The daily run (systemd OnCalendar).
-run = "*-*-* 05:10:00"
+# Time of the daily run, in UTC.
+daily_at_utc = "05:10"

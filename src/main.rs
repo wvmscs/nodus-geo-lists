@@ -1,21 +1,20 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! `geo-lists`: prepares the geohash relay lists that B2 nodes read from
-//! wvmscs/nodusretis-org. Runs on a server dedicated to it, through Tor, from the settings file.
+//! `geo-lists`: keeps the geohash relay lists that B2 nodes read from
+//! wvmscs/nodusretis-org. Runs on a server dedicated to it, from its settings file, with
+//! Tor inside the program (or a Tor already running), never directly.
 //!
-//! - `fetch`: downloads each app's list into the state directory, when the app would
-//!   take it (else the previous one stays, as the app keeps it), and the union of them.
-//! - `check`: tests a part of the union (1/`rotation_days`, new or moved relays first,
-//!   then those tested longest ago) with A6 of geohash-relays; `health.json` of the state
-//!   directory keeps every relay's last verdict.
-//! - `publish`: writes into the publication directory each app's list without the
-//!   relays that refuse B2, and `manifest.json`.
-//! - `run`: the three, in order. `get`: prints one setting, for the scripts.
-//!
-//! The upload itself is done by `scripts/geo-lists/run.sh`.
+//! A run, every day at the time of the settings (`serve`) or once (`run`):
+//! 1. downloads each app's list, when the app would take it (else the previous one stays,
+//!    as the app keeps it);
+//! 2. tests a part of the relays (1/`rotation_days`, new or moved relays first, then those
+//!    tested longest ago) with A6 of geohash-relays; every relay's last verdict is kept;
+//! 3. writes each app's list without the relays that refuse B2, and `manifest.json`;
+//! 4. sends them to the publication repository as one commit when they changed.
 
 mod config;
+mod github;
 mod lists;
 
 use std::path::{Path, PathBuf};
@@ -25,6 +24,7 @@ use std::time::Duration;
 use anyhow::{bail, Context, Result};
 use clap::{Parser, Subcommand};
 use geohash_relays::directory::{Platform, RelayDirectory};
+use geohash_relays_net::arti::Arti;
 use geohash_relays_net::connector::{Connector, Socks5};
 use time::format_description::well_known::Rfc3339;
 
@@ -32,9 +32,13 @@ use config::Config;
 use lists::{CheckEntry, Health, ListEntry, Manifest, RelayHealth};
 
 #[derive(Parser)]
-#[command(version, about = "Geohash relay lists for wvmscs/nodusretis-org")]
+#[command(
+    version,
+    about = "Geohash relay lists for B2 nodes, kept on wvmscs/nodusretis-org"
+)]
 struct Cli {
-    /// Settings file (default: ~/.config/b2/geo-lists.toml).
+    /// Settings file (default: /etc/geo-lists/geo-lists.toml when installed, else
+    /// ~/.config/b2/geo-lists.toml).
     #[arg(long, global = true)]
     config: Option<PathBuf>,
     #[command(subcommand)]
@@ -43,23 +47,16 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Download the apps' lists into the state directory.
-    Fetch,
-    /// Test a part of the relays, keep the verdicts in the state directory.
-    Check,
-    /// Write the lists without the refused relays, and the manifest, into DIR.
-    Publish {
-        /// The `geohash` directory of a checkout of the publication repository.
-        #[arg(long)]
-        out: PathBuf,
-    },
-    /// Fetch, check and publish.
+    /// Run every day at [schedule] daily_at_utc (the service of the package).
+    Serve,
+    /// One run now.
     Run {
+        /// Prepare the lists without sending them (they stay in <state>/published).
         #[arg(long)]
-        out: PathBuf,
+        no_push: bool,
     },
-    /// Print one setting (publish.repository, schedule.run…).
-    Get { key: String },
+    /// Check the settings file and say where things are.
+    Settings,
 }
 
 /// What the state directory remembers of a source.
@@ -74,6 +71,9 @@ struct Upstream {
 
 const STATE: &str = "state.json";
 const UPSTREAM: &str = "upstream";
+const PUBLISHED: &str = "published";
+/// SHA-256 of the last manifest sent.
+const SENT: &str = "published.sent";
 
 fn now() -> String {
     time::OffsetDateTime::now_utc()
@@ -131,20 +131,27 @@ fn read_state(state: &Path) -> Result<Vec<Upstream>> {
     }
 }
 
-async fn tor(config: &Config) -> Result<Arc<Socks5>> {
-    let socks = Socks5::new(config.network.tor_socks);
-    socks.check().await?;
-    Ok(Arc::new(socks))
+/// Tor: the one of the settings (SOCKS), else inside the program (Arti), its state in
+/// `<state>/tor`.
+async fn tor(config: &Config, state: &Path) -> Result<Arc<dyn Connector>> {
+    if let Some(addr) = config.network.tor_socks {
+        let socks = Socks5::new(addr);
+        socks.check().await?;
+        return Ok(Arc::new(socks));
+    }
+    let dir = state.join("tor");
+    std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
+    println!("starting Tor inside the program");
+    Ok(Arc::new(Arti::bootstrap(&dir).await?))
 }
 
-async fn fetch(config: &Config, state: &Path) -> Result<()> {
+async fn fetch(config: &Config, state: &Path, tor: &dyn Connector) -> Result<()> {
     let upstream_dir = state.join(UPSTREAM);
     std::fs::create_dir_all(&upstream_dir).with_context(|| upstream_dir.display().to_string())?;
-    let socks = tor(config).await?;
     // Every list first: a network failure stops the run before anything is written.
     let mut downloaded = Vec::new();
     for s in &config.source {
-        let csv = geohash_relays_net::lists::fetch(&s.url, socks.as_ref() as &dyn Connector)
+        let csv = geohash_relays_net::lists::fetch(&s.url, tor)
             .await
             .with_context(|| format!("{}: {}", s.name, s.url))?;
         downloaded.push(csv);
@@ -190,7 +197,7 @@ async fn fetch(config: &Config, state: &Path) -> Result<()> {
     Ok(())
 }
 
-async fn check(config: &Config, state: &Path) -> Result<()> {
+async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result<()> {
     let csv = read_opt(&state.join(lists::UNION))?.context("no list yet: run fetch first")?;
     let union: Vec<lists::UnionRelay> = RelayDirectory::parse(&csv, Platform::Ios)
         .relays()
@@ -205,7 +212,6 @@ async fn check(config: &Config, state: &Path) -> Result<()> {
     let old = read_health(state)?;
     let days = config.check.rotation_days;
     let batch = lists::plan(&union, old.as_ref(), days);
-    let socks = tor(config).await?;
     println!(
         "testing {} of {} relays through Tor (1/{days}){}",
         batch.len(),
@@ -218,7 +224,7 @@ async fn check(config: &Config, state: &Path) -> Result<()> {
     );
     let (prober, complete) = geohash_relays_net::qualify::run(
         batch,
-        socks,
+        tor,
         config.check.probe,
         Duration::from_secs(config.check.limit_secs),
     )
@@ -269,7 +275,8 @@ async fn check(config: &Config, state: &Path) -> Result<()> {
     Ok(())
 }
 
-fn publish(config: &Config, state: &Path, out: &Path) -> Result<bool> {
+fn publish(config: &Config, state: &Path) -> Result<()> {
+    let out = &state.join(PUBLISHED);
     std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
     let previous = read_manifest(out)?;
     let remembered = read_state(state)?;
@@ -334,8 +341,103 @@ fn publish(config: &Config, state: &Path, out: &Path) -> Result<bool> {
     }
     .stamp(previous.as_ref(), &stamp);
     changed |= write_if_changed(&out.join(lists::MANIFEST), &manifest.to_json())?;
-    println!("{}", if changed { "changed" } else { "unchanged" });
-    Ok(changed)
+    println!(
+        "{}",
+        if changed {
+            "lists changed"
+        } else {
+            "lists unchanged"
+        }
+    );
+    Ok(())
+}
+
+/// Sends the published files when the manifest differs from the last one sent (also
+/// after a failed send).
+async fn send(config: &Config, state: &Path) -> Result<()> {
+    let out = state.join(PUBLISHED);
+    let manifest = read_opt(&out.join(lists::MANIFEST))?.context("nothing to send")?;
+    let digest = lists::sha256_hex(manifest.as_bytes());
+    if read_opt(&state.join(SENT))?.as_deref().map(str::trim) == Some(digest.as_str()) {
+        println!("already sent");
+        return Ok(());
+    }
+    let token = std::env::var("GH_TOKEN")
+        .ok()
+        .filter(|t| !t.trim().is_empty())
+        .context("GH_TOKEN is not set (/etc/geo-lists/geo-lists.env)")?;
+    let p = &config.publish;
+    let mut files = Vec::new();
+    for s in &config.source {
+        let text = read_opt(&out.join(s.file()))?.with_context(|| s.file())?;
+        files.push((format!("{}/{}", p.directory, s.file()), text));
+    }
+    files.push((format!("{}/{}", p.directory, lists::MANIFEST), manifest));
+    let gh = github::GitHub::new(p, token.trim().to_owned())?;
+    let day = &now()[..10];
+    let id = gh
+        .commit(
+            &p.branch,
+            &files,
+            &format!("Geohash relay lists of {day}"),
+            (&p.author_name, &p.author_email),
+        )
+        .await?;
+    write_if_changed(&state.join(SENT), &format!("{digest}\n"))?;
+    println!(
+        "sent to {} ({}): {}",
+        p.repository,
+        p.branch,
+        &id[..12.min(id.len())]
+    );
+    Ok(())
+}
+
+/// One whole run.
+async fn run_once(config: &Config, push: bool) -> Result<()> {
+    let state = config.state_dir()?;
+    std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
+    let tor = tor(config, &state).await?;
+    fetch(config, &state, tor.as_ref()).await?;
+    check(config, &state, tor).await?;
+    publish(config, &state)?;
+    if push {
+        send(config, &state).await?;
+    }
+    Ok(())
+}
+
+/// Seconds until the next `hh:mm` UTC.
+fn until(hh: u8, mm: u8) -> u64 {
+    let now = time::OffsetDateTime::now_utc();
+    let today = now.replace_time(time::Time::from_hms(hh, mm, 0).expect("checked in the settings"));
+    let next = if today > now {
+        today
+    } else {
+        today + time::Duration::days(1)
+    };
+    (next - now).whole_seconds().max(1) as u64
+}
+
+/// The service: a run every day; the settings are read again before each run.
+async fn serve(path: &Path) -> Result<()> {
+    loop {
+        let (hh, mm) = Config::load(path)?.schedule.time()?;
+        let wait = until(hh, mm);
+        println!("next run at {hh:02}:{mm:02} UTC, in {} min", wait / 60);
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(wait)) => {}
+            _ = tokio::signal::ctrl_c() => return Ok(()),
+        }
+        match Config::load(path) {
+            Ok(config) => {
+                if let Err(e) = run_once(&config, true).await {
+                    eprintln!("run failed: {e:#}");
+                }
+            }
+            Err(e) => eprintln!("run skipped: {e:#}"),
+        }
+    }
 }
 
 #[tokio::main]
@@ -351,19 +453,33 @@ async fn main() -> Result<()> {
         Some(p) => p,
         None => config::default_path()?,
     };
-    let config = Config::load(&path)?;
-    let state = config.state_dir()?;
     match cli.command {
-        Command::Fetch => fetch(&config, &state).await,
-        Command::Check => check(&config, &state).await,
-        Command::Publish { out } => publish(&config, &state, &out).map(|_| ()),
-        Command::Run { out } => {
-            fetch(&config, &state).await?;
-            check(&config, &state).await?;
-            publish(&config, &state, &out).map(|_| ())
-        }
-        Command::Get { key } => {
-            println!("{}", config.get(&key)?);
+        Command::Serve => serve(&path).await,
+        Command::Run { no_push } => run_once(&Config::load(&path)?, !no_push).await,
+        Command::Settings => {
+            let c = Config::load(&path)?;
+            let (hh, mm) = c.schedule.time()?;
+            println!("settings: {} (valid)", path.display());
+            println!("working files: {}", c.state_dir()?.display());
+            println!(
+                "Tor: {}",
+                c.network
+                    .tor_socks
+                    .map_or("inside the program".to_owned(), |a| format!("SOCKS {a}"))
+            );
+            println!(
+                "sends to: {} {}/{}",
+                c.publish.repository, c.publish.branch, c.publish.directory
+            );
+            println!("daily run: {hh:02}:{mm:02} UTC");
+            println!(
+                "GitHub token: {}",
+                if std::env::var("GH_TOKEN").is_ok_and(|t| !t.trim().is_empty()) {
+                    "set"
+                } else {
+                    "missing (GH_TOKEN)"
+                }
+            );
             Ok(())
         }
     }
