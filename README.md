@@ -7,7 +7,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Keeps up to date the geohash relay lists that B2 nodes read from the public repository
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (directory `geohash/`),
-instead of the copies frozen in `crates/b2-geohash/lists/`. One static program with Tor
+beyond the copies built into `b2` (`crates/b2-geohash/lists/`, refreshed from them before
+each release by `scripts/mk_install/geo-lists-refresh.sh`). One static program with Tor
 inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day by the
 owner's server. Nodes test nothing: they receive lists already sorted.
 

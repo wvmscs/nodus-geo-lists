@@ -488,12 +488,12 @@ mod tests {
         assert_eq!(back, first);
     }
 
-    /// The frozen lists B2 embeds today (crates/b2-geohash/lists): both valid, and their
+    /// The lists B2 embeds (crates/b2-geohash/lists, copied before each release): both valid, and their
     /// union reads back with every server once.
     #[test]
     fn real_lists() {
-        let ios_csv = include_str!("../../../crates/b2-geohash/lists/ios-online_relays_gps.csv");
-        let android_csv = include_str!("../../../crates/b2-geohash/lists/android-nostr_relays.csv");
+        let ios_csv = include_str!("../../../crates/b2-geohash/lists/ios.csv");
+        let android_csv = include_str!("../../../crates/b2-geohash/lists/android.csv");
         let ios = check(ios_csv, Platform::Ios).unwrap();
         let android = check(android_csv, Platform::Android).unwrap();
         let all = union(&[("ios", &ios), ("android", &android)]);
