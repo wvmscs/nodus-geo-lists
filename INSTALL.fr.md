@@ -64,6 +64,19 @@ C'est tout. Le passage a lieu chaque jour à 05:10 UTC.
   `journalctl --user -u geo-lists`.
 - Où sont les choses : `~/.local/bin/geo-lists settings`.
 
+## Listes recommandées signées
+
+Une fois, dans le compte `geolist` :
+
+1. `~/.local/bin/geo-lists keygen` : crée la clé des listes (ligne `B2_LISTS_SECRET=` de
+   `~/.config/b2/geo-lists.env`) et affiche la clé publique. La clé secrète ne sort jamais
+   de ce fichier.
+2. Ajouter la section `[recommended]` à `~/.config/b2/geo-lists.toml` (modèle dans
+   `package/geo-lists.toml`) et y mettre les listes.
+3. Donner la clé publique affichée : elle va dans `B2_LISTS_KEY` de `nodusretis.env`.
+
+Ensuite, chaque passage signe et envoie les listes qui ont changé.
+
 ## Réglages
 
 Tout est dans `~/.config/b2/geo-lists.toml` (heure du passage, part des relais testés

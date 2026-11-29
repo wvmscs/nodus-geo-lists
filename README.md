@@ -34,6 +34,14 @@ French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INS
    going. A relay that no longer accepts B2 drops out by itself.
 4. **Send** the files to the publication repository as one commit, with GitHub's API,
    when the manifest differs from the last one sent (online every day they change).
+5. **Sign** (section `[recommended]`): the lists the project recommends (B2 relays,
+   relays of the private messages, relays of a new permanent server) as NIP-51 relay sets,
+   the Blossom servers as a BUD-03 server list,
+   and the manifest as a NIP-94 description (`geohash.json`), with the key of the lists
+   (`B2_LISTS_SECRET`). An event is signed again only when it changes. The events go in
+   the same commit (folder `[recommended] directory`) and on the relays of
+   `[recommended] relays`, through Tor. Decision
+   `docs/decisions/2026-11-29-recommended-lists.md`.
 
 ## Files published in `geohash/`
 
@@ -54,6 +62,7 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`. |
 | `geo-lists settings` | Checks the settings and says where things are. |
+| `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, and prints its public key: `B2_LISTS_KEY` of the nodes. Never prints the secret key. |
 
 geo-lists is installed and runs in an ordinary account as a `systemd --user` service; nothing is installed or run as root (the `.deb` is extracted with `dpkg-deb -x … ~/.local` and refuses `apt install`).
 Everything comes from the settings file ([`package/geo-lists.toml`](package/geo-lists.toml),
