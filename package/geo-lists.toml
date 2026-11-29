@@ -69,3 +69,5 @@ b2_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://offchain.pub", "wss://nostr21.com"]
 # Relays of a new permanent server (NIP-29): the primary relay, then the backup relay.
 server_relays = []
+# Blossom servers (https://, best first), for the files too large for the links.
+blossom_servers = ["https://nostr.download"]

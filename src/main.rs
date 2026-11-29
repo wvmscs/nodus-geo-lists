@@ -391,7 +391,11 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
     for (name, relays) in recommended::lists(r) {
         let file = out.join(format!("{name}.json"));
         let previous = read_opt(&file)?;
-        let event = recommended::relay_set(&key, name, relays, previous.as_deref(), now)?;
+        let event = if name == recommended::BLOSSOM {
+            recommended::blossom_list(&key, relays, previous.as_deref(), now)?
+        } else {
+            recommended::relay_set(&key, name, relays, previous.as_deref(), now)?
+        };
         changed |= write_if_changed(&file, &event)?;
     }
     let p = &config.publish;

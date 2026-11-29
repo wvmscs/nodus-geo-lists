@@ -6,6 +6,8 @@
 //!
 //! - each list of `[recommended]` becomes a NIP-51 relay set (kind 30002, `d` = the
 //!   list's name, one `relay` tag per relay, in order);
+//! - the Blossom servers become a BUD-03 server list (kind 10063, one `server` tag per
+//!   server, best first);
 //! - the manifest of the geohash lists gets a NIP-94 description (kind 1063, `url` and
 //!   `x` = its SHA-256), in `geohash.json`;
 //! - an event is signed again only when its content changes: its date stays the date of
@@ -30,6 +32,10 @@ use crate::config::Recommended;
 
 /// NIP-51 « Relay sets ».
 pub const KIND_RELAY_SET: u32 = 30002;
+/// BUD-03 « User server list » (Blossom servers).
+pub const KIND_BLOSSOM: u32 = 10063;
+/// The list of the Blossom servers.
+pub const BLOSSOM: &str = "blossom-servers";
 /// NIP-94 « File metadata ».
 pub const KIND_FILE_METADATA: u32 = 1063;
 /// The file that signs the manifest of the geohash lists.
@@ -45,6 +51,7 @@ pub fn lists(r: &Recommended) -> Vec<(&'static str, &[String])> {
         ("b2-relays", r.b2_relays.as_slice()),
         ("dm-relays", r.dm_relays.as_slice()),
         ("server-relays", r.server_relays.as_slice()),
+        (BLOSSOM, r.blossom_servers.as_slice()),
     ]
     .into_iter()
     .filter(|(_, l)| !l.is_empty())
@@ -96,6 +103,25 @@ pub fn relay_set(
         }
     }
     Ok(keep_or_sign(key, KIND_RELAY_SET, tags, previous, now))
+}
+
+/// The event of the Blossom servers: the previous one when they did not change.
+pub fn blossom_list(
+    key: &SigningKey,
+    servers: &[String],
+    previous: Option<&str>,
+    now: i64,
+) -> Result<String> {
+    for s in servers {
+        if !s.starts_with("https://") {
+            bail!("[recommended] blossom_servers: {s} is not an https:// address");
+        }
+    }
+    let tags = servers
+        .iter()
+        .map(|s| vec!["server".to_owned(), s.clone()])
+        .collect();
+    Ok(keep_or_sign(key, KIND_BLOSSOM, tags, previous, now))
 }
 
 /// The description of the manifest: the previous one when the manifest did not change.
@@ -221,6 +247,17 @@ mod tests {
         assert_eq!(e.tags[0], ["d", "dm-relays"]);
         assert_eq!(e.tags[1], ["relay", "wss://b.example"]);
         assert!(relay_set(&key, "dm-relays", &["ws://x".to_owned()], None, 1).is_err());
+    }
+
+    #[test]
+    fn the_blossom_servers_are_a_server_list() {
+        let key = key_from_hex(&new_secret_hex()).unwrap();
+        let servers = vec!["https://blossom.example".to_owned()];
+        let e: Event =
+            serde_json::from_str(&blossom_list(&key, &servers, None, 5).unwrap()).unwrap();
+        assert_eq!(e.kind, KIND_BLOSSOM);
+        assert_eq!(e.tags, [["server", "https://blossom.example"]]);
+        assert!(blossom_list(&key, &["wss://x".to_owned()], None, 5).is_err());
     }
 
     #[test]

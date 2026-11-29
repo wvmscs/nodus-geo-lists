@@ -47,6 +47,9 @@ pub struct Recommended {
     pub dm_relays: Vec<String>,
     #[serde(default)]
     pub server_relays: Vec<String>,
+    /// Blossom servers (`https://`, best first), for the files too large for the links.
+    #[serde(default)]
+    pub blossom_servers: Vec<String>,
 }
 
 /// One list, as one app downloads it.
