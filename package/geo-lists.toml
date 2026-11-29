@@ -51,3 +51,21 @@ author_email = "geo-lists@users.noreply.github.com"
 [schedule]
 # Time of the daily run, in UTC.
 daily_at_utc = "05:10"
+
+[recommended]
+# The lists the project recommends to every B2 node, signed with the key of the lists
+# (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`; the nodes check
+# them with the public key it prints, B2_LISTS_KEY of nodusretis.env). A node follows a
+# list unless its administrator chose their own. A list left empty is not published.
+# The geohash manifest is signed too (geohash.json). Change a list here: the next run
+# signs and sends it.
+directory = "lists"
+# Relays where the signed lists are also published, through Tor (a node reads them there
+# when the repository cannot be reached).
+relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
+# Relays of the link between B2 nodes.
+b2_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
+# Relays of the private messages with the bitchat apps (bitchat's own relays).
+dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://offchain.pub", "wss://nostr21.com"]
+# Relays of a new permanent server (NIP-29): the primary relay, then the backup relay.
+server_relays = []

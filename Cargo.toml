@@ -3,7 +3,7 @@
 
 [package]
 name = "geo-lists"
-version = "0.2.1"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
@@ -25,6 +25,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 # SQLite (Tor's directory cache, pulled in by arti) built into the program, so that the
 # static musl build needs no system library.
 libsqlite3-sys = { version = "0.38", features = ["bundled"] }
+k256 = { version = "0.13", default-features = false, features = ["schnorr", "std"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }

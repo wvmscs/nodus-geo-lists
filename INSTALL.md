@@ -50,6 +50,19 @@ The run takes place every day at 05:10 UTC.
 - The daily service: `systemctl --user status geo-lists`, `journalctl --user -u geo-lists`.
 - Where things are: `~/.local/bin/geo-lists settings`.
 
+## Signed recommended lists
+
+Once, in the `geolist` account:
+
+1. `~/.local/bin/geo-lists keygen`: creates the key of the lists (line `B2_LISTS_SECRET=`
+   of `~/.config/b2/geo-lists.env`) and prints its public key. The secret key never leaves
+   that file.
+2. Add the section `[recommended]` to `~/.config/b2/geo-lists.toml` (model in
+   `package/geo-lists.toml`) with the lists.
+3. Give the public key printed: it goes in `B2_LISTS_KEY` of `nodusretis.env`.
+
+Then each run signs and sends the lists that changed.
+
 ## Settings
 
 Everything is in `~/.config/b2/geo-lists.toml`, commented, read again before each run;

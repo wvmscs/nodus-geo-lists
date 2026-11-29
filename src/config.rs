@@ -25,6 +25,28 @@ pub struct Config {
     pub check: Check,
     pub publish: Publish,
     pub schedule: Schedule,
+    /// The lists the project recommends to every B2 node, signed; absent: none.
+    #[serde(default)]
+    pub recommended: Option<Recommended>,
+}
+
+/// The lists the project recommends (`recommended.rs`): relays of the link between B2
+/// nodes, of the private messages with the bitchat apps, of a new permanent server. A list
+/// left empty is not published (the nodes keep theirs).
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recommended {
+    /// Folder of the publication repository where the signed lists go.
+    pub directory: String,
+    /// Relays where the signed lists are also published, through Tor.
+    #[serde(default)]
+    pub relays: Vec<String>,
+    #[serde(default)]
+    pub b2_relays: Vec<String>,
+    #[serde(default)]
+    pub dm_relays: Vec<String>,
+    #[serde(default)]
+    pub server_relays: Vec<String>,
 }
 
 /// One list, as one app downloads it.
@@ -222,10 +244,53 @@ pub fn token(settings: &Path) -> Result<Option<String>> {
 }
 
 fn parse_token(text: &str) -> Option<String> {
+    parse_line(text, "GH_TOKEN")
+}
+
+/// The value of the line `NAME=...` of a file of the environment.
+fn parse_line(text: &str, name: &str) -> Option<String> {
+    let prefix = format!("{name}=");
     text.lines()
-        .filter_map(|l| l.trim().strip_prefix("GH_TOKEN="))
+        .filter_map(|l| l.trim().strip_prefix(prefix.as_str()))
         .map(|t| t.trim().trim_matches(|c| c == '"' || c == '\'').to_owned())
         .find(|t| !t.is_empty())
+}
+
+/// The line `name=` of the token file next to the settings; `None` when it is absent or
+/// empty.
+pub fn env_line(settings: &Path, name: &str) -> Result<Option<String>> {
+    let path = token_path(settings);
+    match std::fs::read_to_string(&path) {
+        Ok(t) => Ok(parse_line(&t, name)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| path.display().to_string()),
+    }
+}
+
+/// Writes `name=value` in the token file next to the settings (replacing an empty line
+/// of that name, or added at the end), readable by its owner only.
+pub fn set_env_line(settings: &Path, name: &str, value: &str) -> Result<()> {
+    let path = token_path(settings);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e).with_context(|| path.display().to_string()),
+    };
+    let prefix = format!("{name}=");
+    let mut lines: Vec<String> = text
+        .lines()
+        .filter(|l| !l.trim().starts_with(prefix.as_str()))
+        .map(str::to_owned)
+        .collect();
+    lines.push(format!("{prefix}{value}"));
+    let tmp = path.with_extension("env.new");
+    std::fs::write(&tmp, lines.join("\n") + "\n").with_context(|| tmp.display().to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    std::fs::rename(&tmp, &path).with_context(|| path.display().to_string())
 }
 
 #[cfg(test)]
@@ -245,6 +310,9 @@ mod tests {
         );
         assert_eq!(c.schedule.time().unwrap(), (5, 10));
         assert!(c.paths.state.starts_with("~/"), "in the account's home");
+        let r = c.recommended.expect("the recommended lists");
+        assert_eq!(r.directory, "lists");
+        assert!(r.relays.iter().all(|u| u.starts_with("wss://")));
     }
 
     #[test]
@@ -255,6 +323,10 @@ mod tests {
             Some("github_pat_x")
         );
         assert_eq!(parse_token("GH_TOKEN=\"abc\"").as_deref(), Some("abc"));
+        assert_eq!(
+            parse_line("GH_TOKEN=x\nB2_LISTS_SECRET=ab\n", "B2_LISTS_SECRET").as_deref(),
+            Some("ab")
+        );
     }
 
     #[test]

@@ -1488,13 +1488,15 @@ dependencies = [
 
 [[package]]
 name = "geo-lists"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "clap",
  "geohash-relays",
  "geohash-relays-net",
+ "k256",
  "libsqlite3-sys",
+ "rand_core 0.6.4",
  "reqwest",
  "serde",
  "serde_json",

@@ -11,11 +11,15 @@
 //! 2. tests a part of the relays (1/`rotation_days`, new or moved relays first, then those
 //!    tested longest ago) with A6 of geohash-relays; every relay's last verdict is kept;
 //! 3. writes each app's list without the relays that refuse B2, and `manifest.json`;
-//! 4. sends them to the publication repository as one commit when they changed.
+//! 4. signs the lists the project recommends and the manifest (`[recommended]`,
+//!    `recommended.rs`);
+//! 5. sends them to the publication repository as one commit when they changed, and the
+//!    signed lists to the relays of `[recommended]`, through Tor.
 
 mod config;
 mod github;
 mod lists;
+mod recommended;
 mod setup;
 
 use std::path::{Path, PathBuf};
@@ -58,6 +62,9 @@ enum Command {
     },
     /// Check the settings file and say where things are.
     Settings,
+    /// Create the key of the recommended lists (B2_LISTS_SECRET= in the token file) when
+    /// there is none, and print its public key: B2_LISTS_KEY of the nodes.
+    Keygen,
     /// Prepare this account (no root): settings and token files when absent, the user
     /// services, then start the daily service with systemctl --user.
     Setup {
@@ -80,8 +87,10 @@ struct Upstream {
 const STATE: &str = "state.json";
 const UPSTREAM: &str = "upstream";
 const PUBLISHED: &str = "published";
-/// SHA-256 of the last manifest sent.
+/// SHA-256 of the last files sent.
 const SENT: &str = "published.sent";
+/// The signed lists, ready to send (never the secret key).
+const SIGNED: &str = "published-lists";
 
 fn now() -> String {
     time::OffsetDateTime::now_utc()
@@ -283,7 +292,7 @@ async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result
     Ok(())
 }
 
-fn publish(config: &Config, state: &Path) -> Result<()> {
+fn publish(config: &Config, settings: &Path, state: &Path) -> Result<()> {
     let out = &state.join(PUBLISHED);
     std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
     let previous = read_manifest(out)?;
@@ -348,7 +357,9 @@ fn publish(config: &Config, state: &Path) -> Result<()> {
         }),
     }
     .stamp(previous.as_ref(), &stamp);
-    changed |= write_if_changed(&out.join(lists::MANIFEST), &manifest.to_json())?;
+    let manifest_json = manifest.to_json();
+    changed |= write_if_changed(&out.join(lists::MANIFEST), &manifest_json)?;
+    changed |= sign(config, settings, state, &manifest_json)?;
     println!(
         "{}",
         if changed {
@@ -360,12 +371,106 @@ fn publish(config: &Config, state: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Signs the recommended lists and the manifest's description into `<state>/published-lists`
+/// (`[recommended]`); returns whether a file changed. Without `[recommended]`, nothing.
+fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Result<bool> {
+    let Some(r) = &config.recommended else {
+        return Ok(false);
+    };
+    let key = recommended::secret(settings)?.with_context(|| {
+        format!(
+            "[recommended]: no key; run `geo-lists keygen` ({}= in {})",
+            recommended::SECRET,
+            config::token_path(settings).display()
+        )
+    })?;
+    let out = state.join(SIGNED);
+    std::fs::create_dir_all(&out).with_context(|| out.display().to_string())?;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let mut changed = false;
+    for (name, relays) in recommended::lists(r) {
+        let file = out.join(format!("{name}.json"));
+        let previous = read_opt(&file)?;
+        let event = recommended::relay_set(&key, name, relays, previous.as_deref(), now)?;
+        changed |= write_if_changed(&file, &event)?;
+    }
+    let p = &config.publish;
+    let url = format!(
+        "https://raw.githubusercontent.com/{}/{}/{}/{}",
+        p.repository,
+        p.branch,
+        p.directory,
+        lists::MANIFEST
+    );
+    let file = out.join(recommended::GEOHASH_FILE);
+    let previous = read_opt(&file)?;
+    let event = recommended::manifest_file(
+        &key,
+        &url,
+        &lists::sha256_hex(manifest.as_bytes()),
+        previous.as_deref(),
+        now,
+    );
+    changed |= write_if_changed(&file, &event)?;
+    Ok(changed)
+}
+
+/// The signed files to send: (name, text).
+fn signed_files(config: &Config, state: &Path) -> Result<Vec<(String, String)>> {
+    let Some(r) = &config.recommended else {
+        return Ok(Vec::new());
+    };
+    let out = state.join(SIGNED);
+    let mut files = Vec::new();
+    for name in recommended::lists(r)
+        .into_iter()
+        .map(|(n, _)| format!("{n}.json"))
+        .chain([recommended::GEOHASH_FILE.to_owned()])
+    {
+        if let Some(t) = read_opt(&out.join(&name))? {
+            files.push((name, t));
+        }
+    }
+    Ok(files)
+}
+
+/// Sends the signed lists to the relays of `[recommended]`, through Tor.
+async fn send_to_relays(
+    config: &Config,
+    settings: &Path,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+) -> Result<()> {
+    let Some(r) = &config.recommended else {
+        return Ok(());
+    };
+    if r.relays.is_empty() {
+        return Ok(());
+    }
+    let Some(key) = recommended::secret(settings)? else {
+        return Ok(());
+    };
+    let events: Vec<String> = signed_files(config, state)?
+        .into_iter()
+        .filter(|(n, _)| n != recommended::GEOHASH_FILE)
+        .map(|(_, t)| t)
+        .collect();
+    let n = recommended::send_to_relays(&r.relays, &events, &key, tor).await;
+    println!("recommended lists: on {n} of {} relay(s)", r.relays.len());
+    Ok(())
+}
+
 /// Sends the published files when the manifest differs from the last one sent (also
 /// after a failed send).
 async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
     let out = state.join(PUBLISHED);
     let manifest = read_opt(&out.join(lists::MANIFEST))?.context("nothing to send")?;
-    let digest = lists::sha256_hex(manifest.as_bytes());
+    let signed = signed_files(config, state)?;
+    let mut all = manifest.clone();
+    for (_, t) in &signed {
+        all.push_str(t);
+    }
+    let digest = lists::sha256_hex(all.as_bytes());
     if read_opt(&state.join(SENT))?.as_deref().map(str::trim) == Some(digest.as_str()) {
         println!("already sent");
         return Ok(());
@@ -383,6 +488,11 @@ async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
         files.push((format!("{}/{}", p.directory, s.file()), text));
     }
     files.push((format!("{}/{}", p.directory, lists::MANIFEST), manifest));
+    if let Some(r) = &config.recommended {
+        for (name, text) in signed {
+            files.push((format!("{}/{name}", r.directory), text));
+        }
+    }
     let gh = github::GitHub::new(p, token)?;
     let day = &now()[..10];
     let id = gh
@@ -409,10 +519,12 @@ async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
     let tor = tor(config, &state).await?;
     fetch(config, &state, tor.as_ref()).await?;
+    let tor_for_relays = tor.clone();
     check(config, &state, tor).await?;
-    publish(config, &state)?;
+    publish(config, settings, &state)?;
     if push {
         send(config, settings, &state).await?;
+        send_to_relays(config, settings, &state, tor_for_relays).await?;
     }
     Ok(())
 }
@@ -467,6 +579,28 @@ async fn main() -> Result<()> {
         Command::Serve => serve(&path).await,
         Command::Run { no_push } => run_once(&Config::load(&path)?, &path, !no_push).await,
         Command::Setup { files_only } => setup::run(&path, files_only),
+        Command::Keygen => {
+            let key = match recommended::secret(&path)? {
+                Some(k) => {
+                    println!("the key of the recommended lists already exists");
+                    k
+                }
+                None => {
+                    let hex = recommended::new_secret_hex();
+                    config::set_env_line(&path, recommended::SECRET, &hex)?;
+                    println!(
+                        "new key of the recommended lists, kept in {}",
+                        config::token_path(&path).display()
+                    );
+                    recommended::key_from_hex(&hex)?
+                }
+            };
+            println!(
+                "public key (B2_LISTS_KEY of the nodes): {}",
+                recommended::public_hex(&key)
+            );
+            Ok(())
+        }
         Command::Settings => {
             let c = Config::load(&path)?;
             let (hh, mm) = c.schedule.time()?;
