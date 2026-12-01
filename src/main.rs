@@ -377,13 +377,16 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
     let Some(r) = &config.recommended else {
         return Ok(false);
     };
-    let key = recommended::secret(settings)?.with_context(|| {
-        format!(
-            "[recommended]: no key; run `geo-lists keygen` ({}= in {})",
+    // Without a key, the geohash lists still go out: only the signed lists wait for
+    // `geo-lists keygen`.
+    let Some(key) = recommended::secret(settings)? else {
+        eprintln!(
+            "[recommended]: not signed, no key yet; run `geo-lists keygen` ({}= in {})",
             recommended::SECRET,
             config::token_path(settings).display()
-        )
-    })?;
+        );
+        return Ok(false);
+    };
     let out = state.join(SIGNED);
     std::fs::create_dir_all(&out).with_context(|| out.display().to_string())?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
