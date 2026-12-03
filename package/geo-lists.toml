@@ -40,7 +40,7 @@ probe = false
 limit_secs = 900
 
 [publish]
-# Where the sorted lists go, every day they change .
+# Where the sorted lists go, every day they change.
 api = "https://api.github.com"
 repository = "wvmscs/nodusretis-org"
 branch = "main"

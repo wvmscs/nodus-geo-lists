@@ -9,8 +9,8 @@ Keeps up to date the geohash relay lists that B2 nodes read from the public repo
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (directory `geohash/`),
 beyond the copies built into `b2` (`crates/b2-geohash/lists/`, refreshed from them before
 each release by `scripts/mk_install/geo-lists-refresh.sh`). One static program with Tor
-inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day by the
-owner's server. Nodes test nothing: they receive lists already sorted.
+inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day on a
+server dedicated to it. Nodes test nothing: they receive lists already sorted.
 
 French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INSTALL.fr.md)
 ([INSTALL.md](INSTALL.md)).
@@ -33,7 +33,7 @@ French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INS
    bitchat users; where a relay was removed it takes the next one, which keeps B2-B2
    going. A relay that no longer accepts B2 drops out by itself.
 4. **Send** the files to the publication repository as one commit, with GitHub's API,
-   when the manifest differs from the last one sent (online every day they change).
+   when the manifest differs from the last one sent: online every day they change.
 5. **Sign** (section `[recommended]`): the lists the project recommends (B2 relays,
    relays of the private messages, relays of a new permanent server) as NIP-51 relay sets,
    the Blossom servers as a BUD-03 server list,
@@ -71,13 +71,71 @@ the environment, else the line `GH_TOKEN=` of `~/.config/b2/geo-lists.env` (mode
 (`[network] tor_socks`); lists and relays are never reached directly. GitHub's API is
 reached directly.
 
-## Building and testing (the lab only)
+## Operating
 
-the build of the lab:
-builds the packages (`package/build.sh`: `cargo zigbuild`, musl, x86_64 and aarch64; `.deb`
-and `.tar.gz`; `SHA256SUMS`) and runs the program once on the lab without sending.
-`geo-lists,release` also puts the packages in a draft release of this repository for the
-owner. the lab never runs the production.
+### Inputs
+
+- The two upstream lists of `[[source]]`, where each bitchat app downloads them. A list
+  the app would refuse is ignored; the previous copy stays.
+- The relays of the union of these lists. Each run tests `ceil(n / rotation_days)` of
+  them: new or moved relays first, then those tested longest ago. With `rotation_days =
+  7`, every relay is tested once a week.
+- The settings file and the token file. Nothing else is read.
+
+### Data kept and updates
+
+In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
+
+| File | Contents | Updated |
+| --- | --- | --- |
+| `upstream/<source>.csv` | The last valid copy of each upstream list. | When the upstream list changes. |
+| `state.json` | What the program remembers of each source. | Each run. |
+| `union.csv` | The union of the lists. | Each run. |
+| `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
+| `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, the signed lists. | Each run. |
+| `tor/` | The state of the Tor client inside the program. | By Tor. |
+
+The publication repository receives one commit on the days the lists change.
+
+### Metrics
+
+None yet. The result of a run is in the journal of the service
+(`journalctl --user -u geo-lists`): relays tested, kept, removed, and whether a commit
+was sent.
+
+### Manual
+
+This README, [INSTALL.md](INSTALL.md), `geo-lists --help`, and the man page
+[`docs/man/geo-lists.md`](docs/man/geo-lists.md) (`man geo-lists` once installed).
+
+### Data management
+
+- Retention: each file holds only the last state. A relay gone from the union leaves
+  `health.json` at the next run. Nothing grows from day to day, except Tor's cache, which
+  Tor manages itself.
+- Purge: stop the service and delete the state directory. The next run starts again from
+  the upstream lists and tests a seventh of the relays.
+- Deduplication: the union holds each relay once, by its address.
+- Formats: CSV (the apps' format), JSON (`manifest.json` schema 1, `health.json`),
+  signed Nostr events (NIP-51, BUD-03, NIP-94).
+
+### Recommendations and estimates
+
+Estimates from the code, not measured yet:
+
+- Disk: a few hundred kB for the lists and verdicts, plus the Tor cache (some MB).
+- Network: once a day, two lists of some tens of kB, the NIP-11 document of about
+  50 relays (a seventh of about 350), one GitHub commit on the days the lists change, and
+  the signed lists on two relays. Everything except GitHub goes through Tor.
+- Processor and memory: the Tor client dominates while it starts. Between runs the
+  service only waits.
+- Run it on a small server with a stable clock, in an ordinary account. A test run never
+  sends: `geo-lists run --no-push`.
+
+## Building and testing
+
+`package/build.sh` builds the packages (`cargo zigbuild`, musl, x86_64 and aarch64; `.deb`
+and `.tar.gz`; `SHA256SUMS`).
 
 `cargo test` (offline): settings, the apps' rules, the part tested by each run, the removal
 of refused relays, an unchanged manifest, the GitHub commit against a fake server, the files and services of `setup`.

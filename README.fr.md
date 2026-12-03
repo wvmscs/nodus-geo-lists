@@ -44,9 +44,59 @@ Version de référence en anglais : [README.md](README.md). Installation :
 | `ios.csv`, `android.csv` | La liste de chaque appli sans les relais qui refusent B2. |
 | `manifest.json` | Lu en premier par le nœud : par liste son SHA-256, sa date de changement, relais gardés et retirés ; l'état des tests. |
 
-## Fabrication et essais (le labo seulement)
+## Exploitation
 
-la fabrication du labo : fabrique les paquets (binaire statique
-musl, x86_64 et aarch64, `.deb` et `.tar.gz`) et fait un passage d'essai sur le labo sans rien
-envoyer. `geo-lists,release` met aussi les paquets dans une version brouillon de ce dépôt,
-à télécharger par le propriétaire. le labo ne fait jamais tourner la production.
+### Entrées
+
+- Les deux listes amont de `[[source]]`, là où chaque appli bitchat les télécharge. Une
+  liste que l'appli refuserait est ignorée ; la copie précédente reste.
+- Les relais de l'union de ces listes. Chaque passage en teste `ceil(n / rotation_days)` :
+  les nouveaux ou déplacés d'abord, puis ceux testés il y a le plus longtemps. Avec
+  `rotation_days = 7`, chaque relais est testé une fois par semaine.
+- Le fichier de réglages et le fichier de jeton. Rien d'autre n'est lu.
+
+### Données gardées et mises à jour
+
+Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
+copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
+`health.json` (dernier verdict de chaque relais), `published/` (fichiers envoyés), et
+l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
+listes changent.
+
+### Métriques
+
+Aucune pour l'instant. Le résultat d'un passage est dans le journal du service
+(`journalctl --user -u geo-lists`).
+
+### Manuel
+
+Ce README, [INSTALL.fr.md](INSTALL.fr.md), `geo-lists --help`, et la page man
+[`docs/man/geo-lists.fr.md`](docs/man/geo-lists.fr.md) (`man geo-lists` après installation).
+
+### Gestion des données
+
+- Rétention : chaque fichier garde seulement le dernier état. Un relais sorti de l'union
+  quitte `health.json` au passage suivant. Rien ne grossit d'un jour à l'autre, sauf le
+  cache de Tor, que Tor gère lui-même.
+- Purge : arrêter le service et effacer le dossier d'état. Le passage suivant repart des
+  listes amont.
+- Dédoublonnage : l'union garde chaque relais une fois, par son adresse.
+- Formats : CSV (format des applis), JSON, événements Nostr signés (NIP-51, BUD-03, NIP-94).
+
+### Recommandations et estimations
+
+Estimations tirées du code, pas encore mesurées :
+
+- Disque : quelques centaines de ko, plus le cache de Tor (quelques Mo).
+- Réseau : une fois par jour, deux listes de quelques dizaines de ko, le document NIP-11
+  d'environ 50 relais, un commit GitHub les jours de changement, les listes signées sur
+  deux relais. Tout passe par Tor, sauf GitHub.
+- Processeur et mémoire : le client Tor domine pendant son démarrage. Entre deux passages,
+  le service attend.
+- Un petit serveur à l'horloge juste suffit, dans un compte ordinaire. Un passage d'essai
+  n'envoie rien : `geo-lists run --no-push`.
+
+## Fabrication et essais
+
+`package/build.sh` fabrique les paquets (binaire statique musl, x86_64 et aarch64, `.deb`
+et `.tar.gz`).

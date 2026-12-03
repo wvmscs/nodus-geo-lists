@@ -12,7 +12,7 @@ and puts the lists on nodusretis-org. Tor is inside the program: nothing else to
 It runs in an ordinary account (here `geolist`) as a user service (`systemd --user`).
 Nothing is installed or run as root. Settings, token and working files are in that account.
 
-French version (reference for the owner): [INSTALL.fr.md](INSTALL.fr.md).
+French version: [INSTALL.fr.md](INSTALL.fr.md).
 
 ## Needed
 
@@ -35,7 +35,7 @@ French version (reference for the owner): [INSTALL.fr.md](INSTALL.fr.md).
 3. `nano ~/.config/b2/geo-lists.env`: complete the line `GH_TOKEN=`. The program reads
    this file at each run: no restart needed.
 4. So that the service runs without an open session and after a reboot, once:
-   `loginctl enable-linger geolist` (done by the owner).
+   `loginctl enable-linger geolist` (done once by the server's administrator).
 
 Without the Debian package, the `.tar.gz` does the same: extract, copy `geo-lists` to
 `~/.local/bin/`, then step 2.

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds geo-lists for Linux servers, on the lab: a static binary (musl, cargo zigbuild) for
+# Builds geo-lists for Linux servers: a static binary (musl, cargo zigbuild) for
 # x86_64 and aarch64, each as a Debian package (.deb, any Debian or Ubuntu) and as a
 # .tar.gz (any Linux with systemd), with SHA256SUMS. Nothing is installed as root: the
 # .deb is extracted in the user's ~/.local (dpkg-deb -x), and `geo-lists setup` starts it
