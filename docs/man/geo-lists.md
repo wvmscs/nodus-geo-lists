@@ -3,11 +3,7 @@ SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
 
-# geo-lists(1)
-
-## NAME
-
-geo-lists - keep the geohash relay lists of NodusRetis nodes up to date
+# geo-lists - keep the geohash relay lists of NodusRetis nodes up to date
 
 ## SYNOPSIS
 
@@ -22,57 +18,32 @@ It never reaches a list or a relay without Tor.
 
 ## COMMANDS
 
-`setup` [`--files-only`]
-: Prepare the account, without root: settings and token files when absent, then the user
-  services, enabled and started.
-
-`serve`
-: Run every day at `[schedule] daily_at_utc`. This is the user service `geo-lists`.
-
-`run` [`--no-push`]
-: Do one run now. With `--no-push`, the files stay in *state*`/published`.
-
-`settings`
-: Check the settings file and show where the files are.
-
-`keygen`
-: Create the key of the recommended lists when there is none, and print its public key.
-  Never prints the secret key.
+- `setup [--files-only]`: Prepare the account, without root: settings and token files when absent, then the user services, enabled and started.
+- `serve`: Run every day at `[schedule] daily_at_utc`. This is the user service `geo-lists`.
+- `run [--no-push]`: Do one run now. With `--no-push`, the files stay in *state*`/published`.
+- `settings`: Check the settings file and show where the files are.
+- `keygen`: Create the key of the recommended lists when there is none, and print its public key. Never prints the secret key.
 
 ## OPTIONS
 
-`--config` *file*
-: Settings file. Default: `~/.config/b2/geo-lists.toml`.
+- `--config` *file*: Settings file. Default: `~/.config/b2/geo-lists.toml`.
 
 ## ENVIRONMENT
 
-`GH_TOKEN`
-: GitHub token. Else the line `GH_TOKEN=` of `geo-lists.env`, next to the settings file.
-
-`B2_LISTS_SECRET`
-: Secret key of the recommended lists. Else the line of `geo-lists.env`.
+- `GH_TOKEN`: GitHub token. Else the line `GH_TOKEN=` of `geo-lists.env`, next to the settings file.
+- `B2_LISTS_SECRET`: Secret key of the recommended lists. Else the line of `geo-lists.env`.
 
 ## FILES
 
-`~/.config/b2/geo-lists.toml`
-: Settings.
-
-`~/.config/b2/geo-lists.env`
-: Tokens and keys, mode 600.
-
-`~/.local/state/geo-lists/`
-: Working files: lists, verdicts, files sent, Tor state. Only the last state is kept.
+- `~/.config/b2/geo-lists.toml`: Settings.
+- `~/.config/b2/geo-lists.env`: Tokens and keys, mode 600.
+- `~/.local/state/geo-lists/`: Working files: lists, verdicts, files sent, Tor state. Only the last state is kept.
 
 ## EXAMPLES
 
-`geo-lists settings`
-: Check the settings before the first run.
-
-`geo-lists run --no-push`
-: Do a test run that sends nothing.
-
-`journalctl --user -u geo-lists`
-: Read the result of the runs.
+- `geo-lists settings`: Check the settings before the first run.
+- `geo-lists run --no-push`: Do a test run that sends nothing.
+- `journalctl --user -u geo-lists`: Read the result of the runs.
 
 ## SEE ALSO
 
