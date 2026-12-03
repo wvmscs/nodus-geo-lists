@@ -99,9 +99,28 @@ The publication repository receives one commit on the days the lists change.
 
 ### Metrics
 
-None yet. The result of a run is in the journal of the service
-(`journalctl --user -u geo-lists`): relays tested, kept, removed, and whether a commit
-was sent.
+None. Reason: geo-lists has no network listener. The service (`geo-lists serve`) sleeps
+until the daily run, does one run, and sleeps again. A metrics endpoint would open a port
+on the publication server for one run a day.
+
+The result of each run is in the journal (`journalctl --user -u geo-lists`, or
+`-u geo-lists-now` for a run started by hand). Each run writes:
+
+- the relays read from each list (`ios: N relays`, `android: N relays`) and their union;
+- the relays tested that day and the verdicts (`usable`, `refused`, `no answer`,
+  `not tested yet`);
+- the relays published and left out for each list;
+- the recommended lists: signed, or not signed because there is no key yet;
+- the relays that accepted the signed lists (`on N of M relay(s)`);
+- the commit sent to the publication repository, or `already sent`;
+- an error, with `run failed:` or `run skipped:`.
+
+The verdict on each relay is also kept in `health.json`, in the working files
+(`geo-lists settings` shows where).
+
+Planned, when the supervision reads it: an optional text file in the Prometheus text
+format, written at the end of each run (date of the last run and of the last success,
+counts above). No port.
 
 ### Manual
 

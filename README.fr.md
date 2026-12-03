@@ -65,8 +65,28 @@ listes changent.
 
 ### Métriques
 
-Aucune pour l'instant. Le résultat d'un passage est dans le journal du service
-(`journalctl --user -u geo-lists`).
+Aucune. Raison : geo-lists n'écoute pas le réseau. Le service (`geo-lists serve`) dort
+jusqu'au passage du jour, fait un passage, puis se rendort. Un point de métriques
+ouvrirait un port sur le serveur de publication pour un passage par jour.
+
+Le résultat de chaque passage est dans le journal (`journalctl --user -u geo-lists`, ou
+`-u geo-lists-now` pour un passage lancé à la main). Chaque passage écrit :
+
+- les relais lus dans chaque liste (`ios: N relays`, `android: N relays`) et leur union ;
+- les relais testés ce jour-là et les verdicts (`usable`, `refused`, `no answer`,
+  `not tested yet`) ;
+- les relais publiés et retirés pour chaque liste ;
+- les listes recommandées : signées, ou non signées faute de clé ;
+- les relais qui ont accepté les listes signées (`on N of M relay(s)`) ;
+- le commit envoyé au dépôt de publication, ou `already sent` ;
+- une erreur, avec `run failed:` ou `run skipped:`.
+
+Le verdict de chaque relais est aussi gardé dans `health.json`, dans les fichiers de
+travail (`geo-lists settings` dit où).
+
+Prévu, quand la supervision le lira : un fichier texte facultatif au format texte de
+Prometheus, écrit à la fin de chaque passage (date du dernier passage et du dernier
+succès, comptes ci-dessus). Pas de port.
 
 ### Manuel
 
