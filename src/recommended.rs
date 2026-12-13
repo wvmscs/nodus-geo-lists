@@ -8,6 +8,8 @@
 //!   list's name, one `relay` tag per relay, in order);
 //! - the Blossom servers become a BUD-03 server list (kind 10063, one `server` tag per
 //!   server, best first);
+//! - the proposed channels become a NIP-51 simple groups list (kind 10009, one `group`
+//!   tag per channel, in order: group id, relay, `<server>#<channel>`, B2 link);
 //! - the manifest of the geohash lists gets a NIP-94 description (kind 1063, `url` and
 //!   `x` = its SHA-256), in `geohash.json`;
 //! - an event is signed again only when its content changes: its date stays the date of
@@ -38,6 +40,12 @@ pub const KIND_BLOSSOM: u32 = 10063;
 pub const BLOSSOM: &str = "blossom-servers";
 /// NIP-94 « File metadata ».
 pub const KIND_FILE_METADATA: u32 = 1063;
+/// NIP-51 « Simple groups » (NIP-29 groups).
+pub const KIND_SIMPLE_GROUPS: u32 = 10009;
+/// The list of the channels proposed to the users.
+pub const PROPOSED: &str = "proposed-channels";
+/// The start of the link of a permanent server.
+const SERVER_LINK: &str = "nodusretis://server?";
 /// The file that signs the manifest of the geohash lists.
 pub const GEOHASH_FILE: &str = "geohash.json";
 /// The variable of the secret key (64 hex digits).
@@ -52,6 +60,7 @@ pub fn lists(r: &Recommended) -> Vec<(&'static str, &[String])> {
         ("dm-relays", r.dm_relays.as_slice()),
         ("server-relays", r.server_relays.as_slice()),
         (BLOSSOM, r.blossom_servers.as_slice()),
+        (PROPOSED, r.proposed_channels.as_slice()),
     ]
     .into_iter()
     .filter(|(_, l)| !l.is_empty())
@@ -122,6 +131,68 @@ pub fn blossom_list(
         .map(|s| vec!["server".to_owned(), s.clone()])
         .collect();
     Ok(keep_or_sign(key, KIND_BLOSSOM, tags, previous, now))
+}
+
+/// The event of the proposed channels: the previous one when they did not change. Each
+/// link must name its server (`id`), a relay (`relay`), the server's name (`name`) and
+/// the channel (`channel`).
+pub fn proposed_list(
+    key: &SigningKey,
+    links: &[String],
+    previous: Option<&str>,
+    now: i64,
+) -> Result<String> {
+    let mut tags = Vec::new();
+    for link in links {
+        let Some(query) = link.strip_prefix(SERVER_LINK) else {
+            bail!("[recommended] proposed_channels: {link} is not a {SERVER_LINK} link");
+        };
+        let param = |k: &str| {
+            query
+                .split('&')
+                .filter_map(|p| p.split_once('='))
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| unescape(v))
+        };
+        let (Some(id), Some(relay), Some(name), Some(channel)) =
+            (param("id"), param("relay"), param("name"), param("channel"))
+        else {
+            bail!("[recommended] proposed_channels: {link} needs id, relay, name and channel");
+        };
+        if param("code").is_none() {
+            bail!("[recommended] proposed_channels: {link} has no code");
+        }
+        tags.push(vec![
+            "group".to_owned(),
+            id,
+            relay,
+            format!("{name}#{channel}"),
+            link.clone(),
+        ]);
+    }
+    Ok(keep_or_sign(key, KIND_SIMPLE_GROUPS, tags, previous, now))
+}
+
+/// A value of a link, `%XX` decoded.
+fn unescape(v: &str) -> String {
+    let b = v.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(x) = std::str::from_utf8(&b[i + 1..i + 3])
+                .ok()
+                .and_then(|h| u8::from_str_radix(h, 16).ok())
+            {
+                out.push(x);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// The description of the manifest: the previous one when the manifest did not change.
@@ -258,6 +329,30 @@ mod tests {
         assert_eq!(e.kind, KIND_BLOSSOM);
         assert_eq!(e.tags, [["server", "https://blossom.example"]]);
         assert!(blossom_list(&key, &["wss://x".to_owned()], None, 5).is_err());
+    }
+
+    #[test]
+    fn the_proposed_channels_are_a_simple_groups_list() {
+        let key = key_from_hex(&new_secret_hex()).unwrap();
+        let link = "nodusretis://server?id=a1b2&code=c0de&relay=wss%3A%2F%2Frelay.example&name=NodusRetis&channel=news".to_owned();
+        let e: Event = serde_json::from_str(
+            &proposed_list(&key, std::slice::from_ref(&link), None, 5).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(e.kind, KIND_SIMPLE_GROUPS);
+        assert_eq!(
+            e.tags,
+            [[
+                "group",
+                "a1b2",
+                "wss://relay.example",
+                "NodusRetis#news",
+                link.as_str()
+            ]]
+        );
+        let no_channel = "nodusretis://server?id=a1b2&code=c0de&relay=wss%3A%2F%2Fr&name=N";
+        assert!(proposed_list(&key, &[no_channel.to_owned()], None, 5).is_err());
+        assert!(proposed_list(&key, &["https://x".to_owned()], None, 5).is_err());
     }
 
     #[test]

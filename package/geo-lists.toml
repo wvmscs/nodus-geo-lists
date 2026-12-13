@@ -71,3 +71,7 @@ dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", 
 server_relays = []
 # Blossom servers (https://, best first), for the files too large for the links.
 blossom_servers = ["https://blossom001.nodusretis.org", "https://nostr.download"]
+# Channels proposed to the users at the first start and after each new version, in this
+# order: the link of each channel, made by an admin of its server (`b2 server link`),
+# with the server's name and the channel added (`&name=<server>&channel=<channel>`).
+proposed_channels = []

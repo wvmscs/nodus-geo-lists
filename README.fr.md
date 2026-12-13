@@ -31,7 +31,8 @@ Version de référence en anglais : [README.md](README.md). Installation :
    ils ont changé (en ligne chaque jour où elles changent).
 5. **Signer** (section `[recommended]`) : les listes recommandées par le projet (relais
    B2, relais des privés, relais d'un nouveau serveur) en NIP-51, les serveurs Blossom en
-   BUD-03, et le manifeste en NIP-94
+   BUD-03, les canaux proposés aux utilisateurs en NIP-51 kind 10009
+   (`proposed-channels.json`), et le manifeste en NIP-94
    (`geohash.json`), avec la clé des listes (`B2_LISTS_SECRET`). Un événement n'est signé
    à nouveau que s'il change. Ils partent dans le même commit (dossier `lists/`) et sur nos
    relais, par Tor. `geo-lists keygen` crée la clé et affiche la clé publique

@@ -36,7 +36,8 @@ French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INS
    when the manifest differs from the last one sent: online every day they change.
 5. **Sign** (section `[recommended]`): the lists the project recommends (B2 relays,
    relays of the private messages, relays of a new permanent server) as NIP-51 relay sets,
-   the Blossom servers as a BUD-03 server list,
+   the Blossom servers as a BUD-03 server list, the channels proposed to the users as a
+   NIP-51 simple groups list (kind 10009, `proposed-channels.json`),
    and the manifest as a NIP-94 description (`geohash.json`), with the key of the lists
    (`B2_LISTS_SECRET`). An event is signed again only when it changes. The events go in
    the same commit (folder `[recommended] directory`) and on the relays of

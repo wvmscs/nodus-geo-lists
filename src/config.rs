@@ -50,6 +50,10 @@ pub struct Recommended {
     /// Blossom servers (`https://`, best first), for the files too large for the links.
     #[serde(default)]
     pub blossom_servers: Vec<String>,
+    /// Channels proposed to the users, in the order of presentation: the link of each
+    /// channel (`nodusretis://server?id=…&code=…&relay=…&name=<server>&channel=<channel>`).
+    #[serde(default)]
+    pub proposed_channels: Vec<String>,
 }
 
 /// One list, as one app downloads it.

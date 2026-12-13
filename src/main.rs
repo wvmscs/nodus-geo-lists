@@ -396,6 +396,8 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
         let previous = read_opt(&file)?;
         let event = if name == recommended::BLOSSOM {
             recommended::blossom_list(&key, relays, previous.as_deref(), now)?
+        } else if name == recommended::PROPOSED {
+            recommended::proposed_list(&key, relays, previous.as_deref(), now)?
         } else {
             recommended::relay_set(&key, name, relays, previous.as_deref(), now)?
         };
