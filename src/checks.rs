@@ -97,8 +97,8 @@ pub fn key(config: &Config, settings: &Path) -> Check {
     }
 }
 
-/// The token, its rights and the clock, from one call to GitHub. `push`: the run sends.
-pub async fn github(config: &Config, settings: &Path, push: bool) -> Vec<Check> {
+/// The token, its rights and the clock, from one call to GitHub.
+pub async fn github(config: &Config, settings: &Path) -> Vec<Check> {
     let token = match config::token(settings) {
         Ok(t) => t,
         Err(e) => {
@@ -111,16 +111,16 @@ pub async fn github(config: &Config, settings: &Path, push: bool) -> Vec<Check> 
         }
     };
     let mut out = Vec::new();
-    match (&token, push) {
-        (None, true) => out.push(Check::failed(
+    out.push(match &token {
+        None => Check::failed(
             "token",
             format!(
                 "GH_TOKEN= is empty in {}",
                 config::token_path(settings).display()
             ),
-        )),
-        _ => out.push(Check::ok("token")),
-    }
+        ),
+        Some(_) => Check::ok("token"),
+    });
     let gh = match github::GitHub::new(&config.publish, token.clone().unwrap_or_default()) {
         Ok(g) => g,
         Err(e) => {
@@ -131,10 +131,10 @@ pub async fn github(config: &Config, settings: &Path, push: bool) -> Vec<Check> 
     };
     match gh.access().await {
         Ok(a) => {
-            out.push(match (push, token.is_some(), a.push) {
-                (false, _, _) | (true, true, true) => Check::ok("push"),
-                (true, false, _) => Check::failed("push", "no token".into()),
-                (true, true, false) => Check::failed(
+            out.push(match (token.is_some(), a.push) {
+                (true, true) => Check::ok("push"),
+                (false, _) => Check::failed("push", "no token".into()),
+                (true, false) => Check::failed(
                     "push",
                     format!(
                         "the token cannot write to {} (answer {}): it is wrong, expired, or \
@@ -147,15 +147,21 @@ pub async fn github(config: &Config, settings: &Path, push: bool) -> Vec<Check> 
         }
         Err(e) => {
             let why = format!("GitHub not reached: {e:#}");
-            out.push(if push {
-                Check::failed("push", why.clone())
-            } else {
-                Check::ok("push")
-            });
+            out.push(Check::failed("push", why.clone()));
             out.push(Check::failed("clock", why));
         }
     }
     out
+}
+
+/// The checks that refuse a run. A run that sends nothing (`push` false) does not need
+/// the token nor its rights; the state file still shows them as they are.
+pub fn needed(checks: &[Check], push: bool) -> Vec<Check> {
+    checks
+        .iter()
+        .filter(|c| push || !matches!(c.name, "token" | "push"))
+        .cloned()
+        .collect()
 }
 
 /// The clock: within [`CLOCK_SLACK`] of the server's.
@@ -190,6 +196,20 @@ pub fn failures(checks: &[Check]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_without_sending_needs_no_token() {
+        let all = vec![
+            Check::failed("token", "empty".into()),
+            Check::failed("push", "no token".into()),
+            Check::ok("clock"),
+            Check::ok("key"),
+        ];
+        assert!(failures(&needed(&all, false)).is_none());
+        assert!(failures(&needed(&all, true)).is_some());
+        // The state file keeps the truth: both failures stay in the list.
+        assert_eq!(all.iter().filter(|c| c.failure.is_some()).count(), 2);
+    }
 
     #[test]
     fn the_clock_allows_five_minutes() {

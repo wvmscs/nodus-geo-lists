@@ -548,8 +548,8 @@ async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
 }
 
 /// The conditions of a run, Tor excepted (see `checks.rs`).
-async fn conditions(config: &Config, settings: &Path, push: bool) -> Vec<checks::Check> {
-    let mut all = checks::github(config, settings, push).await;
+async fn conditions(config: &Config, settings: &Path) -> Vec<checks::Check> {
+    let mut all = checks::github(config, settings).await;
     all.push(checks::key(config, settings));
     all
 }
@@ -578,8 +578,10 @@ async fn run_steps(
     state: &Path,
     report: &mut state::State,
 ) -> Result<()> {
-    report.checks = conditions(config, settings, push).await;
-    if let Some(why) = checks::failures(&report.checks) {
+    // The state file always says the truth about each check, so that the supervision sees
+    // a missing token. A run that sends nothing does not need the token nor its rights.
+    report.checks = conditions(config, settings).await;
+    if let Some(why) = checks::failures(&checks::needed(&report.checks, push)) {
         bail!("run refused: {why}");
     }
     let tor = match tor(config, state).await {
@@ -622,7 +624,7 @@ async fn run_steps(
 /// `geo-lists check`: every condition of a sending run, Tor included; prints one line
 /// each. `Ok(false)` when one is missing.
 async fn check_all(config: &Config, settings: &Path) -> Result<bool> {
-    let mut all = conditions(config, settings, true).await;
+    let mut all = conditions(config, settings).await;
     let state = config.state_dir()?;
     all.push(match tor(config, &state).await {
         Ok(_) => checks::Check {
