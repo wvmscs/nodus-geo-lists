@@ -16,6 +16,13 @@ tool="$(cd "$here/.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$tool/Cargo.toml" | head -1)"
 out="${1:-$HOME/b2-releases/geo-lists/$version}"
 mkdir -p "$out"
+
+# The tools that make the packages, written in the build log so that they can be pinned.
+echo "== tools"
+zig version | sed 's/^/  zig /'
+cargo zigbuild --version | sed 's/^/  /'
+rustup toolchain list | sed 's/^/  toolchain /'
+rustup target list --installed | sed 's/^/  target /'
 rm -f "$out"/geo-lists[-_]* "$out/SHA256SUMS"
 
 for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
