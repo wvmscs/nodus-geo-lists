@@ -19,10 +19,11 @@ mkdir -p "$out"
 
 # The tools that make the packages, written in the build log so that they can be pinned.
 echo "== tools"
-zig version | sed 's/^/  zig /'
-cargo zigbuild --version | sed 's/^/  /'
-rustup toolchain list | sed 's/^/  toolchain /'
-rustup target list --installed | sed 's/^/  target /'
+# A tool that cannot say its version does not stop the build.
+{ zig version || echo "?"; } 2>&1 | sed 's/^/  zig /'
+{ cargo install --list | grep -A1 '^cargo-zigbuild ' || echo "cargo-zigbuild ?"; } 2>&1 | sed 's/^/  /'
+{ rustup show active-toolchain || echo "?"; } 2>&1 | sed 's/^/  toolchain /'
+{ rustup target list --installed || echo "?"; } 2>&1 | sed 's/^/  target /'
 rm -f "$out"/geo-lists[-_]* "$out/SHA256SUMS"
 
 for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
