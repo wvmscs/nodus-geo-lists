@@ -18,8 +18,10 @@ description = "Fetches the bitchat apps' geohash relay lists, checks the relays 
 # The apps' rules (parse, normalise, one entry per server) and A6 (relay requirements).
 geohash-relays = { git = "https://github.com/wvmscs/geohash-relays.git", tag = "strategies-2026.11.05" }
 # Download through Tor and the A6 run (NIP-11, optional write test). Feature `console`:
-# Tor mandatory, never a direct connection; `arti`: Tor inside the program.
-geohash-relays-net = { git = "https://github.com/wvmscs/geohash-relays-net.git", tag = "v0.2.0", features = ["console", "arti"] }
+# Tor mandatory; the type of direct connection (`Direct`) does not exist without the
+# features `bitchat`, `bitchat-android`, `client` or `census`. `arti`: Tor inside the
+# program. A test (E12) refuses any other feature.
+geohash-relays-net = { git = "https://github.com/wvmscs/geohash-relays-net.git", tag = "v0.2.0", default-features = false, features = ["console", "arti"] }
 # GitHub's API, to send the lists (rustls: no OpenSSL, static musl build).
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 # SQLite (Tor's directory cache, pulled in by arti) built into the program, so that the

@@ -173,7 +173,7 @@ linked. The version of Rust is pinned in [`rust-toolchain.toml`](rust-toolchain.
 lists against the apps' code (`tests/upstream/apps.toml`), the apps' rules, the part tested
 by each run, the removal of refused relays, an unchanged manifest, the GitHub commit
 against a fake server, the signed files and `geohash.json`, the state file, the checks of
-the key and the clock, the files and services of `setup`, an update of an older account,
+the key and the clock, no direct connection built into the program, the files and services of `setup`, an update of an older account,
 and the secret that no command prints. The signed files of `tests/signed/` are also read by
 the tests of `crates/b2-lists`, with the nodes' own checks. After a change of their format:
 `GEO_LISTS_WRITE_FIXTURES=1 cargo test`.

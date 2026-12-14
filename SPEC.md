@@ -27,7 +27,7 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E9 | All files go in one commit. | Test, against a fake server |
 | E10 | The signed lists are also on the relays of `[recommended] relays`. | Metrics `geo_lists_relays_accepted` and `geo_lists_relays_total` |
 | E11 | `geohash.json` gives the SHA-256 of the `manifest.json` written. | Test |
-| E12 | Lists and relays only through Tor, never directly. | Start: no run without Tor. The network library is built with its Tor-only feature (`console`). |
+| E12 | Lists and relays only through Tor, never directly. | Start: no run without Tor. Test: the network library is built without its default features and with `console` and `arti` only; its type of direct connection does not exist then. The test also checks that no other crate uses the library. |
 | E13 | Nothing runs as root. The `.deb` refuses `apt install` and `dpkg -i`. | Test of `preinst`. The build script refuses to run as root. |
 | E14 | The token and the secret key are only in `geo-lists.env` (mode 600), never printed. | Tests: the file mode; no output of `setup`, `keygen` or `settings` holds the secret. |
 | E15 | The services are valid and point to the program. | Test |

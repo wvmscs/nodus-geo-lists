@@ -871,6 +871,30 @@ mod tests {
         }
     }
 
+    /// E12: the network library is built with Tor mandatory. Its features `bitchat`,
+    /// `bitchat-android`, `client` and `census` bring direct connections: none is allowed.
+    #[test]
+    fn no_direct_connection_is_built() {
+        let manifest: toml::Table = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let net = &manifest["dependencies"]["geohash-relays-net"];
+        assert_eq!(net["default-features"].as_bool(), Some(false));
+        let mut features: Vec<&str> = net["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_str().unwrap())
+            .collect();
+        features.sort();
+        assert_eq!(features, ["arti", "console"]);
+        // Only geo-lists uses the library: no other crate can add a feature.
+        let lock = include_str!("../Cargo.lock");
+        let users = lock
+            .split("[[package]]")
+            .filter(|p| p.contains("\n \"geohash-relays-net\""))
+            .count();
+        assert_eq!(users, 1, "only geo-lists depends on geohash-relays-net");
+    }
+
     /// D bis: a list left empty leaves the folder, and a second run with the same lists
     /// writes nothing more.
     #[test]

@@ -27,7 +27,7 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E9 | Tous les fichiers partent en un commit. | Test, contre un faux serveur |
 | E10 | Les listes signées sont aussi sur les relais de `[recommended] relays`. | Métriques `geo_lists_relays_accepted` et `geo_lists_relays_total` |
 | E11 | `geohash.json` donne le SHA-256 du `manifest.json` écrit. | Test |
-| E12 | Listes et relais seulement par Tor, jamais en direct. | Démarrage : aucun passage sans Tor. La bibliothèque réseau est construite avec sa fonction « Tor seulement » (`console`). |
+| E12 | Listes et relais seulement par Tor, jamais en direct. | Démarrage : aucun passage sans Tor. Test : la bibliothèque réseau est construite sans ses fonctions par défaut, avec `console` et `arti` seulement ; son type de connexion directe n'existe pas alors. Le test vérifie aussi qu'aucune autre crate n'utilise la bibliothèque. |
 | E13 | Rien ne tourne en root. Le `.deb` refuse `apt install` et `dpkg -i`. | Test de `preinst`. Le script de fabrication refuse de tourner en root. |
 | E14 | Le jeton et la clé secrète sont seulement dans `geo-lists.env` (mode 600), jamais affichés. | Tests : le mode du fichier ; aucune sortie de `setup`, `keygen` ou `settings` ne contient le secret. |
 | E15 | Les services sont valides et pointent vers le programme. | Test |

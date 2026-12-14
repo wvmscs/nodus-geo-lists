@@ -141,7 +141,7 @@ version de Rust est figée dans [`rust-toolchain.toml`](rust-toolchain.toml).
 `cargo test` (sans réseau) : réglages et valeurs du programme, adresses des listes des
 applis comparées au code des applis (`tests/upstream/apps.toml`), règles des applis, part
 testée, retrait des refusés, manifeste inchangé, commit GitHub contre un faux serveur,
-fichiers signés et `geohash.json`, fichier d'état, contrôles de la clé et de l'horloge,
+fichiers signés et `geohash.json`, fichier d'état, contrôles de la clé et de l'horloge, aucune connexion directe dans le programme,
 fichiers et services de `setup`, mise à jour d'un compte plus ancien, et le secret
 qu'aucune commande n'affiche. Les fichiers signés de `tests/signed/` sont aussi lus par les
 tests de `crates/b2-lists`, avec les contrôles des nœuds. Après un changement de leur
