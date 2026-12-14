@@ -1,9 +1,11 @@
 // SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The settings file (`package/geo-lists.toml`): every source, address, time and delay
-//! comes from it, none from the code. The GitHub token comes from the environment
-//! (`GH_TOKEN`), never from this file.
+//! The settings file (`package/geo-lists.toml`). Each setting has one source: its default
+//! value is here, and the file shows it commented out; a line of the file replaces it.
+//! A setting absent from the file (an older file, a new setting) takes the default, so an
+//! update needs no change to the file. The GitHub token and the key of the lists come
+//! from the token file or the environment, never from this file.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -18,12 +20,17 @@ pub const EXAMPLE: &str = include_str!("../package/geo-lists.toml");
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default = "default_sources")]
     pub source: Vec<Source>,
     #[serde(default)]
     pub network: Network,
+    #[serde(default)]
     pub paths: Paths,
+    #[serde(default)]
     pub check: Check,
+    #[serde(default)]
     pub publish: Publish,
+    #[serde(default)]
     pub schedule: Schedule,
     /// The lists the project recommends to every B2 node, signed; absent: none.
     #[serde(default)]
@@ -37,7 +44,12 @@ pub struct Config {
 #[serde(deny_unknown_fields)]
 pub struct Recommended {
     /// Folder of the publication repository where the signed lists go.
+    #[serde(default = "default_lists_directory")]
     pub directory: String,
+    /// Public key of the lists (64 hex digits): the key the nodes know (`B2_LISTS_KEY`).
+    /// The program refuses to sign with a secret key that does not match it.
+    #[serde(default)]
+    pub public_key: Option<String>,
     /// Relays where the signed lists are also published, through Tor.
     #[serde(default)]
     pub relays: Vec<String>,
@@ -71,7 +83,7 @@ pub struct Network {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Paths {
     /// Working files kept between runs, never published: the apps' lists as downloaded,
     /// the relays' verdicts, the last lists sent, Tor's state. `~/` is the home directory.
@@ -79,7 +91,7 @@ pub struct Paths {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Check {
     /// Also write a test event on every relay tested.
     pub probe: bool,
@@ -90,7 +102,7 @@ pub struct Check {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Publish {
     /// GitHub's API.
     pub api: String,
@@ -103,10 +115,75 @@ pub struct Publish {
 }
 
 #[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(default, deny_unknown_fields)]
 pub struct Schedule {
     /// Time of the daily run, `HH:MM`, in UTC (`geo-lists serve`).
     pub daily_at_utc: String,
+}
+
+/// The two lists, exactly where each bitchat app downloads them (checked against the apps'
+/// code by `tests/upstream/apps.toml`).
+pub const IOS_LIST: &str =
+    "https://raw.githubusercontent.com/permissionlesstech/bitchat/refs/heads/main/relays/online_relays_gps.csv";
+pub const ANDROID_LIST: &str =
+    "https://raw.githubusercontent.com/permissionlesstech/georelays/refs/heads/main/nostr_relays.csv";
+
+fn default_sources() -> Vec<Source> {
+    vec![
+        Source {
+            name: "ios".into(),
+            platform: "ios".into(),
+            url: IOS_LIST.into(),
+        },
+        Source {
+            name: "android".into(),
+            platform: "android".into(),
+            url: ANDROID_LIST.into(),
+        },
+    ]
+}
+
+fn default_lists_directory() -> String {
+    "lists".into()
+}
+
+impl Default for Paths {
+    fn default() -> Self {
+        Paths {
+            state: "~/.local/state/geo-lists".into(),
+        }
+    }
+}
+
+impl Default for Check {
+    fn default() -> Self {
+        Check {
+            probe: false,
+            rotation_days: 7,
+            limit_secs: 900,
+        }
+    }
+}
+
+impl Default for Publish {
+    fn default() -> Self {
+        Publish {
+            api: "https://api.github.com".into(),
+            repository: "wvmscs/nodusretis-org".into(),
+            branch: "main".into(),
+            directory: "geohash".into(),
+            author_name: "geo-lists".into(),
+            author_email: "geo-lists@users.noreply.github.com".into(),
+        }
+    }
+}
+
+impl Default for Schedule {
+    fn default() -> Self {
+        Schedule {
+            daily_at_utc: "05:10".into(),
+        }
+    }
 }
 
 impl Source {
@@ -180,6 +257,11 @@ impl Config {
                 bail!("source {}: https:// address expected", s.name);
             }
         }
+        if let Some(k) = c.recommended.as_ref().and_then(|r| r.public_key.as_deref()) {
+            if k.len() != 64 || !k.chars().all(|ch| ch.is_ascii_hexdigit()) {
+                bail!("[recommended] public_key: 64 hex digits expected");
+            }
+        }
         Ok(c)
     }
 
@@ -198,6 +280,72 @@ impl Config {
             }
             None => Ok(PathBuf::from(&self.paths.state)),
         }
+    }
+}
+
+impl Config {
+    /// Every setting with its value and its source: `file` when the settings file gives
+    /// it, `built-in` when the program's value applies (E25).
+    pub fn origins(&self, text: &str) -> Vec<(String, String, &'static str)> {
+        let table: toml::Table = toml::from_str(text).unwrap_or_default();
+        let given = |section: &str, key: &str| {
+            table
+                .get(section)
+                .and_then(|s| s.as_table())
+                .is_some_and(|s| s.contains_key(key))
+        };
+        let from = |b: bool| if b { "file" } else { "built-in" };
+        let mut out = Vec::new();
+        let sources = table.contains_key("source");
+        for s in &self.source {
+            out.push((
+                format!("[[source]] {}", s.name),
+                format!("{} {}", s.platform, s.url),
+                from(sources),
+            ));
+        }
+        let mut one = |section: &str, key: &str, value: String| {
+            out.push((
+                format!("[{section}] {key}"),
+                value,
+                from(given(section, key)),
+            ));
+        };
+        one(
+            "network",
+            "tor_socks",
+            self.network
+                .tor_socks
+                .map_or("Tor inside the program".into(), |a| a.to_string()),
+        );
+        one("paths", "state", self.paths.state.clone());
+        one(
+            "check",
+            "rotation_days",
+            self.check.rotation_days.to_string(),
+        );
+        one("check", "probe", self.check.probe.to_string());
+        one("check", "limit_secs", self.check.limit_secs.to_string());
+        one("publish", "api", self.publish.api.clone());
+        one("publish", "repository", self.publish.repository.clone());
+        one("publish", "branch", self.publish.branch.clone());
+        one("publish", "directory", self.publish.directory.clone());
+        one("publish", "author_name", self.publish.author_name.clone());
+        one("publish", "author_email", self.publish.author_email.clone());
+        one(
+            "schedule",
+            "daily_at_utc",
+            self.schedule.daily_at_utc.clone(),
+        );
+        if let Some(r) = &self.recommended {
+            one("recommended", "directory", r.directory.clone());
+            one(
+                "recommended",
+                "public_key",
+                r.public_key.clone().unwrap_or_else(|| "none".into()),
+            );
+        }
+        out
     }
 }
 
@@ -270,6 +418,42 @@ pub fn env_line(settings: &Path, name: &str) -> Result<Option<String>> {
     }
 }
 
+/// Writes `public_key = "<hex>"` in the section `[recommended]` of the settings, when the
+/// section has no such line yet. Returns whether it wrote. An existing line is never
+/// changed: the key the nodes know is chosen by a person, not by the program.
+pub fn set_public_key(settings: &Path, public: &str) -> Result<bool> {
+    let text = std::fs::read_to_string(settings).with_context(|| settings.display().to_string())?;
+    let mut out = Vec::new();
+    let mut section = "";
+    let mut wrote = false;
+    let mut has_section = false;
+    for line in text.lines() {
+        let t = line.trim();
+        if t.starts_with('[') {
+            section = if t == "[recommended]" {
+                "recommended"
+            } else {
+                "other"
+            };
+            has_section |= section == "recommended";
+        } else if section == "recommended" && t.starts_with("public_key") && t.contains('=') {
+            return Ok(false);
+        }
+        out.push(line.to_owned());
+        if t == "[recommended]" {
+            out.push(format!("public_key = \"{public}\""));
+            wrote = true;
+        }
+    }
+    if !has_section {
+        return Ok(false);
+    }
+    let tmp = settings.with_extension("toml.new");
+    std::fs::write(&tmp, out.join("\n") + "\n").with_context(|| tmp.display().to_string())?;
+    std::fs::rename(&tmp, settings).with_context(|| settings.display().to_string())?;
+    Ok(wrote)
+}
+
 /// Writes `name=value` in the token file next to the settings (replacing an empty line
 /// of that name, or added at the end), readable by its owner only.
 pub fn set_env_line(settings: &Path, name: &str, value: &str) -> Result<()> {
@@ -332,8 +516,61 @@ mod tests {
         );
     }
 
+    /// The template with every value shown in a `#` line given explicitly.
+    fn uncommented() -> String {
+        EXAMPLE
+            .lines()
+            .map(|l| match l.strip_prefix('#') {
+                Some(rest) if rest.starts_with(|c: char| c.is_ascii_lowercase() || c == '[') => {
+                    rest
+                }
+                _ => l,
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_template_shows_the_built_in_values() {
+        let text = uncommented();
+        assert!(text.contains("\nrotation_days = 7\n"), "{text}");
+        let given = Config::parse(&text).unwrap();
+        let built_in = Config::parse(EXAMPLE).unwrap();
+        assert_eq!(format!("{given:?}"), format!("{built_in:?}"));
+    }
+
+    #[test]
+    fn each_setting_says_where_it_comes_from() {
+        let text = "[check]\nrotation_days = 3\n";
+        let c = Config::parse(text).unwrap();
+        let o = c.origins(text);
+        let find = |k: &str| o.iter().find(|(n, _, _)| n == k).unwrap().clone();
+        assert_eq!(find("[check] rotation_days").1, "3");
+        assert_eq!(find("[check] rotation_days").2, "file");
+        assert_eq!(find("[check] limit_secs").2, "built-in");
+        assert_eq!(find("[[source]] ios").2, "built-in");
+    }
+
+    /// E1: the built-in lists are exactly those the apps read (`tests/upstream/apps.toml`).
+    #[test]
+    fn the_sources_are_where_the_apps_read() {
+        let apps: toml::Table =
+            toml::from_str(include_str!("../tests/upstream/apps.toml")).unwrap();
+        let apps = apps["app"].as_array().unwrap();
+        let sources = default_sources();
+        assert_eq!(apps.len(), sources.len());
+        for s in &sources {
+            let app = apps
+                .iter()
+                .find(|a| a["source"].as_str() == Some(s.name.as_str()))
+                .unwrap_or_else(|| panic!("no app for {}", s.name));
+            assert_eq!(app["url"].as_str(), Some(s.url.as_str()), "{}", s.name);
+        }
+    }
+
     #[test]
     fn refuses_bad_settings() {
+        let example = uncommented();
         let bad = [
             ("name = \"android\"", "name = \"ios\""),
             ("name = \"android\"", "name = \"manifest\""),
@@ -343,18 +580,20 @@ mod tests {
             ),
             ("platform = \"android\"", "platform = \"web\""),
             ("rotation_days = 7", "rotation_days = 0"),
+            ("rotation_days = 7", "rotation_dayz = 7"),
             ("daily_at_utc = \"05:10\"", "daily_at_utc = \"25:10\""),
             ("daily_at_utc = \"05:10\"", "daily_at_utc = \"5h10\""),
             (
                 "repository = \"wvmscs/nodusretis-org\"",
                 "repository = \"nodusretis-org\"",
             ),
+            ("public_key = \"032b", "public_key = \"zz2b"),
         ];
         for (from, to) in bad {
-            assert!(EXAMPLE.contains(from), "{from}");
-            assert!(Config::parse(&EXAMPLE.replace(from, to)).is_err(), "{to}");
+            assert!(example.contains(from), "{from}");
+            assert!(Config::parse(&example.replace(from, to)).is_err(), "{to}");
         }
-        let socks = EXAMPLE.replace(
+        let socks = example.replace(
             "# tor_socks = \"127.0.0.1:9050\"",
             "tor_socks = \"127.0.0.1:9050\"",
         );

@@ -1,0 +1,88 @@
+<!--
+SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# geo-lists : exigences et leurs contrôles
+
+Chaque exigence a un contrôle. « Test » veut dire `cargo test` dans `tools/geo-lists`. Le
+script de fabrication lance ces tests avant chaque paquet, et la suite complète du dépôt
+les lance aussi. « Démarrage » veut dire les contrôles que le programme fait avant chaque
+passage, et qu'affiche `geo-lists check`.
+
+Version de référence en anglais : [SPEC.md](SPEC.md).
+
+## Exigences
+
+| # | Exigence | Contrôle |
+| --- | --- | --- |
+| E1 | Lire les listes iOS et Android là où chaque appli les lit, par Tor. | Test : les adresses des `[[source]]` du programme sont celles du code des applis à un commit figé (`tests/upstream/apps.toml`). Démarrage : Tor se connecte. Métrique `geo_lists_source_relays`. |
+| E2 | Appliquer les règles des applis à chaque liste (lecture, normalisation). | Test |
+| E3 | Une entrée par serveur dans l'union. | Test |
+| E4 | Chaque passage teste 1/`rotation_days` des relais, nouveaux et déplacés d'abord. | Test |
+| E5 | Retirer seulement les relais qui refusent B2 ; les autres lignes restent, dans leur ordre. | Test |
+| E6 | Un manifeste inchangé garde sa date. | Test |
+| E7 | Une liste que l'appli refuserait est ignorée ; la copie précédente reste. | Test |
+| E8 | Les listes signées sont lisibles par les nœuds. | Test : les fichiers signés sont valides et signés par la clé de `[recommended] public_key`. Les tests de `crates/b2-lists` lisent `tests/signed/` avec les contrôles des nœuds. |
+| E9 | Tous les fichiers partent en un commit. | Test, contre un faux serveur |
+| E10 | Les listes signées sont aussi sur les relais de `[recommended] relays`. | Métriques `geo_lists_relays_accepted` et `geo_lists_relays_total` |
+| E11 | `geohash.json` donne le SHA-256 du `manifest.json` écrit. | Test |
+| E12 | Listes et relais seulement par Tor, jamais en direct. | Démarrage : aucun passage sans Tor. La bibliothèque réseau est construite avec sa fonction « Tor seulement » (`console`). |
+| E13 | Rien ne tourne en root. Le `.deb` refuse `apt install` et `dpkg -i`. | Test de `preinst`. Le script de fabrication refuse de tourner en root. |
+| E14 | Le jeton et la clé secrète sont seulement dans `geo-lists.env` (mode 600), jamais affichés. | Tests : le mode du fichier ; aucune sortie de `setup`, `keygen` ou `settings` ne contient le secret. |
+| E15 | Les services sont valides et pointent vers le programme. | Test |
+| E16 | Un passage chaque jour. | Métrique `geo_lists_last_run_timestamp_seconds` |
+| E17 | Paquets statiques, musl, x86_64 et aarch64. | Le script de fabrication vérifie que chaque programme est lié statiquement. |
+| E18 | Les dépendances ne changent pas toutes seules. | `Cargo.lock` avec `--locked` ; Rust figé dans `rust-toolchain.toml` ; zig et cargo-zigbuild figés dans le script, qui refuse d'autres versions. |
+| E19 | Une page de manuel dans chaque paquet, en anglais et en français. | Le script de fabrication l'écrit ; le contrôle des pages de `nodus-man` passe. |
+| E20 | Une panne est signalée. | Fichier d'état ; la supervision alerte après 26 heures sans succès, ou quand un contrôle est à 0. |
+| E21 | L'horloge est juste. | Démarrage : 5 minutes au plus d'écart avec la `Date` de la réponse de GitHub. |
+| E22 | La clé secrète est celle que les nœuds connaissent. | Démarrage : la clé publique de `B2_LISTS_SECRET` est `[recommended] public_key`. Sinon le passage est refusé. |
+| E23 | Le jeton GitHub est valide et peut écrire. | Démarrage : le dépôt répond 200 avec le droit d'écriture. |
+| E24 | Une mise à jour garde les réglages, le jeton, la clé et les fichiers de travail. | Test de mise à jour d'un compte plus ancien |
+| E25 | Chaque réglage a une seule source. | Les valeurs par défaut sont dans le programme. Le fichier de réglages les montre en commentaire. `geo-lists settings` donne la source de chaque valeur. Test : le modèle, sans ses `#`, donne les valeurs du programme. |
+
+## Fichier d'état
+
+À la fin de chaque passage, refusé ou non, le programme écrit `<state>/geo-lists.prom`, au
+format texte de Prometheus. Il écrit un fichier temporaire, puis le renomme : le fichier
+n'est jamais lu à moitié écrit. Il n'ouvre aucun port. Les métriques sont décrites dans
+[SPEC.md](SPEC.md).
+
+Alertes : `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, ou un
+`geo_lists_check_ok == 0`.
+
+## Données gardées
+
+| Élément du dossier d'état | Gardé | Retiré |
+| --- | --- | --- |
+| `upstream/<source>.csv` | La dernière copie valide | Remplacée quand la liste amont change |
+| `state.json`, `union.csv` | Le dernier état | Réécrits à chaque passage |
+| `health.json` | Un verdict par relais de l'union | Un relais sorti de l'union part au passage suivant |
+| `published/`, `published-lists/` | Les fichiers du dernier passage | Un fichier qui n'est plus publié part |
+| `geo-lists.prom` | Le dernier état | Réécrit à chaque passage |
+| `tor/` | Le cache de l'annuaire de Tor | Par Tor |
+
+Rien ne grandit d'un jour à l'autre, sauf le cache de Tor, que Tor borne. Un test vérifie
+qu'un second passage avec les mêmes listes n'écrit rien de plus.
+
+## Estimations pour un passage par jour
+
+| Ressource | Estimation |
+| --- | --- |
+| Disque | Moins de 1 Mo sans `tor/` ; quelques dizaines de Mo pour `tor/` |
+| Réseau | Environ 100 ko pour les deux listes, environ 50 documents NIP-11 d'environ 1 ko, un commit de moins de 100 ko les jours de changement, 4 événements signés vers 2 relais, et le démarrage de Tor (quelques Mo) |
+| Processeur | Quelques secondes ; le passage dure surtout le temps de réponse des relais (au plus `limit_secs`) |
+| Mémoire | Quelques dizaines de Mo pendant le passage (client Tor) ; peu entre deux passages |
+
+Le fichier d'état donne les comptes réels de chaque passage.
+
+## Clé des listes
+
+| Cas | Ce qui se passe |
+| --- | --- |
+| Sauvegarde | Une copie hors ligne de la ligne `B2_LISTS_SECRET=`. Rien ne la copie tout seul. |
+| Nouveau serveur | Les réglages, le fichier de jeton et le dossier d'état sont copiés. Sans la bonne clé, le passage est refusé (E22) : le programme ne publie jamais sous une autre clé. |
+| Clé perdue ou volée | Les nœuds gardent leurs dernières listes. Une nouvelle clé ne leur arrive qu'avec une version de B2 qui porte la nouvelle `B2_LISTS_KEY`. |
+| Fin du service | Les nœuds gardent leurs dernières listes sans limite de durée. La supervision alerte après 26 heures. |
+| Jeton expiré | Le passage est refusé (E23) ; la supervision alerte. Le jeton est remplacé sans redémarrage. |

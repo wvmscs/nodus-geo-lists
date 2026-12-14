@@ -3,10 +3,13 @@
 #
 # One run of geo-lists now, in the user's account: systemctl --user start geo-lists-now
 # Its messages: journalctl --user -u geo-lists-now
+# Options: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
 [Unit]
 Description=Geohash relay lists for B2 nodes (one run now)
 
 [Service]
+# oneshot: one run, then the unit stops (Type=).
 Type=oneshot
 ExecStart=%h/.local/bin/geo-lists run
+# The program never gains privileges (NoNewPrivileges=, systemd.exec).
 NoNewPrivileges=yes

@@ -10,6 +10,16 @@ use serde_json::{json, Value};
 
 use crate::config::Publish;
 
+/// The answer of [`GitHub::access`].
+pub struct Access {
+    /// HTTP status of the answer.
+    pub status: u16,
+    /// The token may write to the repository.
+    pub push: bool,
+    /// The server's clock (`Date`), in seconds since 1970.
+    pub server_time: Option<i64>,
+}
+
 pub struct GitHub {
     http: reqwest::Client,
     api: String,
@@ -63,6 +73,38 @@ impl GitHub {
             bail!("GitHub {method} {path}: {status}{why}");
         }
         Ok(serde_json::from_str(&text).unwrap_or(Value::Null))
+    }
+
+    /// What the token may do on the repository, and the server's clock: `GET
+    /// /repos/{owner}/{repo}` (`permissions.push`; the `Date` header). An empty token asks
+    /// without one: the clock only.
+    pub async fn access(&self) -> Result<Access> {
+        let url = format!("{}/repos/{}", self.api, self.repo);
+        let mut req = self
+            .http
+            .get(&url)
+            .header("Accept", "application/vnd.github+json")
+            .header("X-GitHub-Api-Version", "2022-11-28");
+        if !self.token.is_empty() {
+            req = req.bearer_auth(&self.token);
+        }
+        let resp = req.send().await.with_context(|| format!("GET {url}"))?;
+        let status = resp.status();
+        let server_time = resp
+            .headers()
+            .get(reqwest::header::DATE)
+            .and_then(|d| d.to_str().ok())
+            .and_then(|d| httpdate::parse_http_date(d).ok())
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_secs() as i64);
+        let body: Value =
+            serde_json::from_str(&resp.text().await.unwrap_or_default()).unwrap_or(Value::Null);
+        let push = status.is_success() && body["permissions"]["push"].as_bool() == Some(true);
+        Ok(Access {
+            status: status.as_u16(),
+            push,
+            server_time,
+        })
     }
 
     /// One commit on `branch` with `files` (path in the repository, text). Returns the

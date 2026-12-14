@@ -1,0 +1,98 @@
+<!--
+SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+SPDX-License-Identifier: GPL-3.0-or-later
+-->
+
+# geo-lists: requirements and their checks
+
+Each requirement has a check. « Test » means `cargo test` in `tools/geo-lists`. The build
+script runs these tests before each package, and the full test suite of the repository
+runs them too. « Start » means the checks that the program does before each run, and that
+`geo-lists check` prints.
+
+French version: [SPEC.fr.md](SPEC.fr.md).
+
+## Requirements
+
+| # | Requirement | Check |
+| --- | --- | --- |
+| E1 | Read the iOS and Android lists where each app reads them, through Tor. | Test: the built-in `[[source]]` addresses are those of the apps' code at a fixed commit (`tests/upstream/apps.toml`). Start: Tor connects. Metric `geo_lists_source_relays`. |
+| E2 | Apply the apps' rules to each list (parse, normalise). | Test |
+| E3 | One entry per server in the union. | Test |
+| E4 | Each run tests 1/`rotation_days` of the relays, new and moved ones first. | Test |
+| E5 | Remove only the relays that refuse B2; every other line stays, in its order. | Test |
+| E6 | An unchanged manifest keeps its date. | Test |
+| E7 | A list the app would refuse is ignored; the previous copy stays. | Test |
+| E8 | The signed lists are readable by the nodes. | Test: the signed files are valid and signed by the key of `[recommended] public_key`. The tests of `crates/b2-lists` read `tests/signed/` with the nodes' own checks. |
+| E9 | All files go in one commit. | Test, against a fake server |
+| E10 | The signed lists are also on the relays of `[recommended] relays`. | Metrics `geo_lists_relays_accepted` and `geo_lists_relays_total` |
+| E11 | `geohash.json` gives the SHA-256 of the `manifest.json` written. | Test |
+| E12 | Lists and relays only through Tor, never directly. | Start: no run without Tor. The network library is built with its Tor-only feature (`console`). |
+| E13 | Nothing runs as root. The `.deb` refuses `apt install` and `dpkg -i`. | Test of `preinst`. The build script refuses to run as root. |
+| E14 | The token and the secret key are only in `geo-lists.env` (mode 600), never printed. | Tests: the file mode; no output of `setup`, `keygen` or `settings` holds the secret. |
+| E15 | The services are valid and point to the program. | Test |
+| E16 | One run every day. | Metric `geo_lists_last_run_timestamp_seconds` |
+| E17 | Static packages, musl, x86_64 and aarch64. | The build script checks that each program is statically linked. |
+| E18 | Dependencies do not change by themselves. | `Cargo.lock` with `--locked`; Rust pinned in `rust-toolchain.toml`; zig and cargo-zigbuild pinned in the build script, which refuses other versions. |
+| E19 | A man page in each package, English and French. | The build script writes it; the man page check of `nodus-man` passes. |
+| E20 | A failure is reported. | State file; the supervision alerts after 26 hours without a success, or when a check is 0. |
+| E21 | The clock is right. | Start: at most 5 minutes from the `Date` of GitHub's answer. |
+| E22 | The secret key is the one the nodes know. | Start: the public key of `B2_LISTS_SECRET` is `[recommended] public_key`. Else the run is refused. |
+| E23 | The GitHub token is valid and can write. | Start: the repository answers 200 with the write permission. |
+| E24 | An update keeps the settings, the token, the key and the working files. | Test of an update of an older account |
+| E25 | Each setting has one source. | The default values are in the program. The settings file shows them in comments. `geo-lists settings` gives the source of each value. Test: the template, without its `#`, gives the program's values. |
+
+## State file
+
+At the end of each run, refused or not, the program writes `<state>/geo-lists.prom`, in the
+Prometheus text format. It writes a temporary file, then renames it: the file is never read
+half written. It opens no port.
+
+| Metric | Meaning |
+| --- | --- |
+| `geo_lists_build_info{version,commit}` | 1 |
+| `geo_lists_last_run_timestamp_seconds` | Time of the last run |
+| `geo_lists_last_success_timestamp_seconds` | Time of the last run that sent the lists or found them already sent |
+| `geo_lists_check_ok{check}` | 1 or 0 for `token`, `push`, `clock`, `key`, `tor` |
+| `geo_lists_source_relays{source}` | Relays read from each list |
+| `geo_lists_published_relays{source}` | Relays published for each list |
+| `geo_lists_removed_relays{source}` | Relays left out of each list |
+| `geo_lists_relays_accepted`, `geo_lists_relays_total` | Relays that accepted the signed lists, of those given |
+
+Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, or a
+`geo_lists_check_ok == 0`.
+
+## Data kept
+
+| Item of the state folder | Kept | Removed |
+| --- | --- | --- |
+| `upstream/<source>.csv` | The last valid copy | Replaced when the upstream list changes |
+| `state.json`, `union.csv` | The last state | Written again each run |
+| `health.json` | One verdict per relay of the union | A relay gone from the union leaves at the next run |
+| `published/`, `published-lists/` | The files of the last run | A file no longer published leaves |
+| `geo-lists.prom` | The last state | Written again each run |
+| `tor/` | Tor's directory cache | By Tor |
+
+Nothing grows from day to day, except Tor's cache, which Tor limits. A test checks that a
+second run with the same lists writes nothing more.
+
+## Estimates for one run a day
+
+| Resource | Estimate |
+| --- | --- |
+| Disk | Less than 1 MB without `tor/`; some tens of MB for `tor/` |
+| Network | About 100 kB for the two lists, about 50 NIP-11 documents of about 1 kB, one commit of less than 100 kB on the days of change, 4 signed events to 2 relays, and the start of Tor (some MB) |
+| Processor | Some seconds; the run lasts mostly the time the relays take to answer (at most `limit_secs`) |
+| Memory | Some tens of MB during the run (Tor client); little between runs |
+
+The state file gives the real counts of each run.
+
+## Key of the lists
+
+| Case | What happens |
+| --- | --- |
+| Backup | An offline copy of the line `B2_LISTS_SECRET=`. Nothing copies it automatically. |
+| New server | The settings, the token file and the state folder are copied. Without the right key, the run is refused (E22): the program never publishes under another key. |
+| Lost or stolen key | The nodes keep their last lists. A new key reaches them only with a version of B2 that carries the new `B2_LISTS_KEY`. |
+| End of service | The nodes keep their last lists without a time limit. The supervision alerts after 26 hours. |
+| Expired token | The run is refused (E23); the supervision alerts. The token is replaced without a restart. |

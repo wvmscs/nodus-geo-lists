@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Where each bitchat app downloads its geohash relay list, copied from the app's code at a
+# fixed commit. A test checks that the built-in [[source]] of geo-lists reads the same
+# address. When an app changes its address, the upstream watch sees it; this file and the
+# built-in source then change together, in one pull request.
+
+[[app]]
+source = "ios"
+repository = "permissionlesstech/bitchat"
+commit = "b3f5a6ae040b3e01221ddc691b9d71f4e6f58dbd"
+file = "bitchat/Nostr/GeoRelayDirectory.swift"
+line = 74
+url = "https://raw.githubusercontent.com/permissionlesstech/bitchat/refs/heads/main/relays/online_relays_gps.csv"
+
+[[app]]
+source = "android"
+repository = "permissionlesstech/bitchat-android"
+commit = "6b4278a6e5dcf8035536a04eb61e8adff9475797"
+file = "app/src/main/java/com/bitchat/android/nostr/RelayDirectory.kt"
+line = 29
+url = "https://raw.githubusercontent.com/permissionlesstech/georelays/refs/heads/main/nostr_relays.csv"

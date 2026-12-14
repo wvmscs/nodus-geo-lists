@@ -11,19 +11,57 @@
 # Default output: ~/b2-releases/geo-lists/<version>/
 set -euo pipefail
 
+# The tools that make the packages. Another version is refused: the same sources give
+# the same packages. Change a version here, on purpose, after a build with it.
+ZIG_VERSION="0.13.0"
+ZIGBUILD_VERSION="0.24.0"
+# The version of Rust is in tools/geo-lists/rust-toolchain.toml (rustup reads it).
+
+if [ "$(id -u)" = 0 ]; then
+    echo "build.sh: not as root. Run it in a normal account." >&2
+    exit 1
+fi
+
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$(cd "$here/.." && pwd)"
+repo="$(cd "$tool/../.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$tool/Cargo.toml" | head -1)"
 out="${1:-$HOME/b2-releases/geo-lists/$version}"
 mkdir -p "$out"
+cd "$tool"
 
-# The tools that make the packages, written in the build log so that they can be pinned.
+# The tools, written in the build log. A tool that cannot say its version does not stop
+# the display; the checks below stop the build.
 echo "== tools"
-# A tool that cannot say its version does not stop the build.
 { zig version || echo "?"; } 2>&1 | sed 's/^/  zig /'
 { cargo install --list | grep -A1 '^cargo-zigbuild ' || echo "cargo-zigbuild ?"; } 2>&1 | sed 's/^/  /'
+{ rustc --version || echo "rustc ?"; } 2>&1 | sed 's/^/  /'
 { rustup show active-toolchain || echo "?"; } 2>&1 | sed 's/^/  toolchain /'
 { rustup target list --installed || echo "?"; } 2>&1 | sed 's/^/  target /'
+
+zig_found="$(zig version 2>/dev/null || true)"
+if [ "$zig_found" != "$ZIG_VERSION" ]; then
+    echo "build.sh: zig $ZIG_VERSION needed, found '${zig_found:-none}'." >&2
+    exit 1
+fi
+if ! cargo install --list | grep -qx "cargo-zigbuild v$ZIGBUILD_VERSION:"; then
+    echo "build.sh: cargo-zigbuild $ZIGBUILD_VERSION needed:" >&2
+    echo "  cargo install --locked cargo-zigbuild --version $ZIGBUILD_VERSION" >&2
+    exit 1
+fi
+
+# The tests first: no package from a program that fails its own tests.
+cargo test --locked
+
+# The manual pages (English and French), from docs/man, by nodus-man of this repository.
+man="$(mktemp -d)"
+cargo run --quiet --locked --manifest-path "$repo/Cargo.toml" -p nodus-man -- \
+    --src "$tool/docs/man" --out "$man" --version "$version"
+
+# The commit of the sources, shown by the program in its state file (build_info).
+GEO_LISTS_COMMIT="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+export GEO_LISTS_COMMIT
+
 rm -f "$out"/geo-lists[-_]* "$out/SHA256SUMS"
 
 for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
@@ -31,9 +69,18 @@ for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
         x86_64-*) deb_arch=amd64 ;;
         aarch64-*) deb_arch=arm64 ;;
     esac
-    rustup target add "$triple" >/dev/null 2>&1 || true
+    # --target *-linux-musl: Rust links musl targets statically by default
+    # (https://doc.rust-lang.org/reference/linkage.html#static-and-dynamic-c-runtimes).
+    # --locked: the versions of Cargo.lock, never newer ones
+    # (https://doc.rust-lang.org/cargo/commands/cargo-build.html#manifest-options).
+    rustup target add "$triple" >/dev/null
     cargo zigbuild --release --locked --manifest-path "$tool/Cargo.toml" --target "$triple"
     bin="$tool/target/$triple/release/geo-lists"
+    # A server needs nothing more than the program: refuse a binary that needs a library.
+    case "$(file -b "$bin")" in
+        *"statically linked"* | *"static-pie linked"*) ;;
+        *) echo "build.sh: $bin is not statically linked: $(file -b "$bin")" >&2; exit 1 ;;
+    esac
 
     # .tar.gz: the program (it writes its user services itself), the example settings, the guide.
     t="$(mktemp -d)"
@@ -42,6 +89,7 @@ for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
     install -m 755 "$bin" "$d/geo-lists"
     install -m 644 "$here/geo-lists.toml" "$d/"
     install -m 644 "$tool/INSTALL.fr.md" "$tool/INSTALL.md" "$d/"
+    cp -R "$man/roff" "$d/man"
     tar -C "$t" -czf "$out/geo-lists-$version-linux-$deb_arch.tar.gz" "geo-lists-$version"
     rm -rf "$t"
 
@@ -52,6 +100,8 @@ for triple in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
     install -D -m 644 "$here/geo-lists.toml" "$t/share/doc/geo-lists/geo-lists.toml"
     install -D -m 644 "$tool/INSTALL.fr.md" "$t/share/doc/geo-lists/INSTALL.fr.md"
     install -D -m 644 "$tool/INSTALL.md" "$t/share/doc/geo-lists/INSTALL.md"
+    mkdir -p "$t/share/man"
+    cp -R "$man/roff/." "$t/share/man/"
     mkdir -p "$t/DEBIAN"
     cat > "$t/DEBIAN/control" <<CONTROL
 Package: geo-lists
@@ -72,5 +122,6 @@ CONTROL
     rm -rf "$t"
 done
 
+rm -rf "$man"
 (cd "$out" && sha256sum geo-lists[-_]* > SHA256SUMS && cat SHA256SUMS)
 echo "packages in $out"
