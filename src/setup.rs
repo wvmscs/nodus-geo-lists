@@ -86,7 +86,8 @@ fn systemctl(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// `files_only`: write the files, start nothing (tests).
+/// `files_only`: write the files and the services, call no `systemctl` (tests, or an
+/// account without a user session yet).
 pub fn run(settings: &Path, files_only: bool) -> Result<()> {
     let wrote = create(settings, config::EXAMPLE, 0o644)?;
     say(settings, wrote);
@@ -97,28 +98,30 @@ pub fn run(settings: &Path, files_only: bool) -> Result<()> {
         0o600,
     )?;
     say(&token, wrote);
-    if files_only {
-        return Ok(());
-    }
     let bin = std::env::current_exe().context("path of this program")?;
     let dir = data_home()?.join("systemd/user");
     units(&dir, &bin)?;
     println!("user services written in {}", dir.display());
+    if files_only {
+        return Ok(());
+    }
     systemctl(&["daemon-reload"])?;
     systemctl(&["enable", SERVICE_NAMES[0]])?;
-    // Starts it, or restarts it when it already runs (a new version of the program).
-    systemctl(&["restart", SERVICE_NAMES[0]])?;
-    println!("service geo-lists enabled and started (systemctl --user status geo-lists)");
-    if config::token(settings)?.is_none() {
-        println!(
-            "next: put the token on the line GH_TOKEN= of {}",
-            token.display()
-        );
-    }
-    println!("check now: systemctl --user start geo-lists-now; journalctl --user -u geo-lists-now");
+    println!("service geo-lists enabled; its conditions are checked now (geo-lists check)");
     println!(
         "to run without an open session: loginctl enable-linger {}",
         std::env::var("USER").unwrap_or_else(|_| "<account>".into())
+    );
+    Ok(())
+}
+
+/// Starts the daily service, or restarts it when it already runs (a new version of the
+/// program).
+pub fn start() -> Result<()> {
+    systemctl(&["restart", SERVICE_NAMES[0]])?;
+    println!("service geo-lists started (systemctl --user status geo-lists)");
+    println!(
+        "one run now: systemctl --user start geo-lists-now; journalctl --user -u geo-lists-now"
     );
     Ok(())
 }

@@ -2,64 +2,73 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Settings of geo-lists, in the account that runs it: ~/.config/b2/geo-lists.toml
-# (written by `geo-lists setup`). Nothing below is written in the program. The GitHub
-# token is not here: it goes in ~/.config/b2/geo-lists.env (GH_TOKEN=...).
-# After a change: systemctl --user restart geo-lists
+# (written by `geo-lists setup`). A line that starts with `#` shows the value built into
+# the program: geo-lists uses it, and a new version may change it. Remove the `#` and give
+# a value to choose your own. The GitHub token and the key of the lists are not here: they
+# go in ~/.config/b2/geo-lists.env (GH_TOKEN=..., B2_LISTS_SECRET=...).
+# Settings are read again before each run; after changing the time of the run:
+# systemctl --user restart geo-lists
 
-# The lists, exactly where each bitchat app downloads them.
-[[source]]
-name = "ios"
-platform = "ios"
-url = "https://raw.githubusercontent.com/permissionlesstech/bitchat/refs/heads/main/relays/online_relays_gps.csv"
-
-[[source]]
-name = "android"
-platform = "android"
-url = "https://raw.githubusercontent.com/permissionlesstech/georelays/main/nostr_relays.csv"
+# The lists, exactly where each bitchat app downloads them. Giving one [[source]] replaces
+# both defaults.
+#[[source]]
+#name = "ios"
+#platform = "ios"
+#url = "https://raw.githubusercontent.com/permissionlesstech/bitchat/refs/heads/main/relays/online_relays_gps.csv"
+#
+#[[source]]
+#name = "android"
+#platform = "android"
+#url = "https://raw.githubusercontent.com/permissionlesstech/georelays/refs/heads/main/nostr_relays.csv"
 
 [network]
 # Lists and relays are always reached through Tor, never directly. By default Tor runs
 # inside the program (nothing else to install). To use a Tor already running on the
-# server instead, give its SOCKS address:
+# server instead, give its SOCKS address, for example:
 # tor_socks = "127.0.0.1:9050"
 
 [paths]
-# Working files kept between runs (lists as downloaded, verdicts, Tor's state).
-# `~/` is the home directory of the account.
-state = "~/.local/state/geo-lists"
+# Working files kept between runs (lists as downloaded, verdicts, Tor's state, the state
+# file geo-lists.prom). `~/` is the home directory of the account.
+#state = "~/.local/state/geo-lists"
 
 [check]
 # Testing costs the relays' hosts: each run tests only 1/rotation_days of the relays,
 # those that are new or moved first, then those tested longest ago. With one run a day,
 # every relay is tested once in rotation_days days.
-rotation_days = 7
+#rotation_days = 7
 # false: read each relay's NIP-11 document only. true: also write one kind 20000 test
 # event per relay tested (a real publication, so only on purpose).
-probe = false
+#probe = false
 # A run's test stops after this many seconds.
-limit_secs = 900
+#limit_secs = 900
 
 [publish]
 # Where the sorted lists go, every day they change.
-api = "https://api.github.com"
-repository = "wvmscs/nodusretis-org"
-branch = "main"
-directory = "geohash"
-author_name = "geo-lists"
-author_email = "geo-lists@users.noreply.github.com"
+#api = "https://api.github.com"
+#repository = "wvmscs/nodusretis-org"
+#branch = "main"
+#directory = "geohash"
+#author_name = "geo-lists"
+#author_email = "geo-lists@users.noreply.github.com"
 
 [schedule]
 # Time of the daily run, in UTC.
-daily_at_utc = "05:10"
+#daily_at_utc = "05:10"
 
 [recommended]
 # The lists the project recommends to every B2 node, signed with the key of the lists
-# (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`; the nodes check
-# them with the public key it prints, B2_LISTS_KEY of nodusretis.env). A node follows a
+# (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`). A node follows a
 # list unless its administrator chose their own. A list left empty is not published.
 # The geohash manifest is signed too (geohash.json). Change a list here: the next run
-# signs and sends it.
-directory = "lists"
+# signs and sends it. Remove this section to sign nothing.
+#
+# The public key of the lists, the one the nodes know (B2_LISTS_KEY of nodusretis.env).
+# geo-lists refuses to sign with a secret key that does not match it. `geo-lists keygen`
+# and `geo-lists check` print the exact line.
+public_key = "032b1ce9aa4d29dfa9f05339d740ed076a14ae57167666cff7525e05a86d9ec8"
+# Folder of the publication repository where the signed lists go.
+#directory = "lists"
 # Relays where the signed lists are also published, through Tor (a node reads them there
 # when the repository cannot be reached).
 relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
@@ -68,7 +77,7 @@ b2_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 # Relays of the private messages with the bitchat apps (bitchat's own relays).
 dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub", "wss://nostr21.com"]
 # Relays of a new permanent server (NIP-29): the primary relay, then the backup relay.
-server_relays = []
+server_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 # Blossom servers (https://, best first), for the files too large for the links.
 blossom_servers = ["https://blossom001.nodusretis.org", "https://nostr.download"]
 # Channels proposed to the users at the first start and after each new version, in this

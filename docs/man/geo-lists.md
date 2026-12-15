@@ -11,6 +11,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 ## DESCRIPTION
 
+Before each run, geo-lists checks its account. When a check fails, it publishes nothing and says what to correct.
 geo-lists downloads the relay lists of the bitchat apps, tests a part of their relays
 through Tor, removes the relays that refuse NodusRetis, signs the recommended lists and
 sends the result to the publication repository. It runs once a day as a user service.
@@ -18,11 +19,12 @@ It never reaches a list or a relay without Tor.
 
 ## COMMANDS
 
-- `setup [--files-only]`: Prepare the account, without root: settings and token files when absent, then the user services, enabled and started.
+- `setup [--files-only]`: Prepare the account, without root: settings and token files when absent, then the user services. The services start only when every check passes.
 - `serve`: Run every day at `[schedule] daily_at_utc`. This is the user service `geo-lists`.
 - `run [--no-push]`: Do one run now. With `--no-push`, the files stay in *state*`/published`.
 - `settings`: Check the settings file and show where the files are.
-- `keygen`: Create the key of the recommended lists when there is none, and print its public key. Never prints the secret key.
+- `check`: Do the checks of a run (token, write access, clock, key of the lists, Tor) and print one line for each, with what to correct. Exit status 1 when one fails.
+- `keygen`: Create the key of the recommended lists when there is none, and print its `public_key` line for the settings. Never prints the secret key.
 
 ## OPTIONS
 
@@ -38,10 +40,11 @@ It never reaches a list or a relay without Tor.
 - `~/.config/b2/geo-lists.toml`: Settings.
 - `~/.config/b2/geo-lists.env`: Tokens and keys, mode 600.
 - `~/.local/state/geo-lists/`: Working files: lists, verdicts, files sent, Tor state. Only the last state is kept.
+- `~/.local/state/geo-lists/geo-lists.prom`: State of the last run, for the supervision: date of the last run and of the last success, result of each check, relays read, published and removed.
 
 ## EXAMPLES
 
-- `geo-lists settings`: Check the settings before the first run.
+- `geo-lists check`: Check the account before the first run.
 - `geo-lists run --no-push`: Do a test run that sends nothing.
 - `journalctl --user -u geo-lists`: Read the result of the runs.
 

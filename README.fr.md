@@ -13,10 +13,15 @@ l'intérieur, livré en paquet Debian et en `.tar.gz`, lancé une fois par jour 
 du propriétaire, dans un compte ordinaire (service `systemd --user`, rien installé ni lancé en root). Les nœuds ne testent rien : ils reçoivent des listes déjà triées.
 
 Version de référence en anglais : [README.md](README.md). Installation :
-[INSTALL.fr.md](INSTALL.fr.md).
+[INSTALL.fr.md](INSTALL.fr.md). Exigences et contrôle de chacune : [SPEC.fr.md](SPEC.fr.md).
 
 ## Le passage quotidien
 
+0. **Contrôler** le compte : le jeton GitHub est là et peut écrire dans le dépôt de
+   publication, l'horloge est juste (5 minutes au plus d'écart avec GitHub), la clé
+   secrète des listes est celle que les nœuds connaissent (`[recommended] public_key`),
+   et Tor se connecte. Si un contrôle échoue, le passage ne publie rien et dit quoi
+   corriger.
 1. **Récupérer** la liste de chaque appli bitchat là où l'appli la prend, par Tor. Une
    liste que l'appli refuserait est ignorée et la précédente gardée, comme l'appli.
 2. **Tester** un septième des relais, d'abord les nouveaux ou déplacés, puis ceux testés
@@ -28,15 +33,33 @@ Version de référence en anglais : [README.md](README.md). Installation :
    rien n'est retiré, il retrouve les relais de bitchat ; ailleurs, il prend le suivant.
    Un relais qui n'accepte plus B2 sort tout seul.
 4. **Envoyer** les fichiers sur nodusretis-org en un seul commit, par l'API GitHub, quand
-   ils ont changé (en ligne chaque jour où elles changent).
+   ils ont changé : en ligne chaque jour où elles changent.
 5. **Signer** (section `[recommended]`) : les listes recommandées par le projet (relais
    B2, relais des privés, relais d'un nouveau serveur) en NIP-51, les serveurs Blossom en
    BUD-03, les canaux proposés aux utilisateurs en NIP-51 kind 10009
    (`proposed-channels.json`), et le manifeste en NIP-94
    (`geohash.json`), avec la clé des listes (`B2_LISTS_SECRET`). Un événement n'est signé
    à nouveau que s'il change. Ils partent dans le même commit (dossier `lists/`) et sur nos
-   relais, par Tor. `geo-lists keygen` crée la clé et affiche la clé publique
-   (`B2_LISTS_KEY` des nœuds).
+   relais, par Tor. `geo-lists keygen` crée la clé, affiche la clé publique
+   (`B2_LISTS_KEY` des nœuds) et l'écrit en `[recommended] public_key` si les réglages
+   n'en ont pas.
+
+## Programme
+
+| Commande | Fait |
+| --- | --- |
+| `geo-lists setup` | Prépare le compte, sans root : fichiers de réglages et de jeton s'ils manquent, services utilisateur, activés. Le service démarre seulement quand tous les contrôles passent. |
+| `geo-lists check` | Fait les contrôles d'un passage et affiche une ligne par contrôle (`ok` ou `missing`, avec quoi corriger). Ne publie rien. Code de sortie 1 si l'un échoue. |
+| `geo-lists serve` | Un passage chaque jour à `[schedule] daily_at_utc` (service utilisateur `geo-lists`). |
+| `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`. |
+| `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
+| `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
+| `geo-lists --version` | La version et le commit des sources. |
+
+Chaque réglage a une seule source. Sa valeur par défaut est dans le programme ; le fichier
+de réglages la montre en commentaire, et une ligne du fichier la remplace. Un réglage
+absent du fichier prend la valeur du programme : une mise à jour ne demande aucun
+changement du fichier.
 
 ## Fichiers publiés dans `geohash/`
 
@@ -60,34 +83,25 @@ Version de référence en anglais : [README.md](README.md). Installation :
 
 Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
 copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
-`health.json` (dernier verdict de chaque relais), `published/` (fichiers envoyés), et
-l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
+`health.json` (dernier verdict de chaque relais), `published/` (fichiers envoyés),
+`published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
+`geo-lists.prom` (état du dernier passage), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
 listes changent.
 
 ### Métriques
 
-Aucune. Raison : geo-lists n'écoute pas le réseau. Le service (`geo-lists serve`) dort
-jusqu'au passage du jour, fait un passage, puis se rendort. Un point de métriques
-ouvrirait un port sur le serveur de publication pour un passage par jour.
+geo-lists n'écoute pas le réseau. À la fin de chaque passage, refusé ou non, il écrit le
+fichier `<state>/geo-lists.prom`, au format texte de Prometheus. Le fichier est écrit à
+côté puis renommé : il n'est jamais lu à moitié écrit. L'agent de la supervision le lit
+comme une cible fichier (`url = "file:<chemin absolu>"`, liste `geo-lists`). Les métriques
+sont décrites dans [README.md](README.md) (section Metrics) : version et commit, date du
+dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et
+retirés, relais qui ont accepté les listes signées. La supervision alerte quand le dernier
+succès a plus de 26 heures, ou quand un contrôle est à 0.
 
-Le résultat de chaque passage est dans le journal (`journalctl --user -u geo-lists`, ou
-`-u geo-lists-now` pour un passage lancé à la main). Chaque passage écrit :
-
-- les relais lus dans chaque liste (`ios: N relays`, `android: N relays`) et leur union ;
-- les relais testés ce jour-là et les verdicts (`usable`, `refused`, `no answer`,
-  `not tested yet`) ;
-- les relais publiés et retirés pour chaque liste ;
-- les listes recommandées : signées, ou non signées faute de clé ;
-- les relais qui ont accepté les listes signées (`on N of M relay(s)`) ;
-- le commit envoyé au dépôt de publication, ou `already sent` ;
-- une erreur, avec `run failed:` ou `run skipped:`.
-
-Le verdict de chaque relais est aussi gardé dans `health.json`, dans les fichiers de
-travail (`geo-lists settings` dit où).
-
-Prévu, quand la supervision le lira : un fichier texte facultatif au format texte de
-Prometheus, écrit à la fin de chaque passage (date du dernier passage et du dernier
-succès, comptes ci-dessus). Pas de port.
+Le journal (`journalctl --user -u geo-lists`, ou `-u geo-lists-now` pour un passage lancé
+à la main) donne le détail de chaque passage : relais testés et verdicts, commit envoyé,
+ou l'erreur (`run refused:`, `run failed:`, `run skipped:`).
 
 ### Manuel
 
@@ -106,7 +120,7 @@ Ce README, [INSTALL.fr.md](INSTALL.fr.md), `geo-lists --help`, et la page man
 
 ### Recommandations et estimations
 
-Estimations tirées du code, pas encore mesurées :
+Estimations tirées du code. Le fichier d'état donne ensuite les comptes réels de chaque passage :
 
 - Disque : quelques centaines de ko, plus le cache de Tor (quelques Mo).
 - Réseau : une fois par jour, deux listes de quelques dizaines de ko, le document NIP-11
@@ -119,5 +133,17 @@ Estimations tirées du code, pas encore mesurées :
 
 ## Fabrication et essais
 
-`package/build.sh` fabrique les paquets (binaire statique musl, x86_64 et aarch64, `.deb`
-et `.tar.gz`).
+`package/build.sh` fabrique les paquets : programme statique (musl, x86_64 et aarch64), en
+`.deb` et en `.tar.gz`, avec les pages de manuel et `SHA256SUMS`. Il refuse de tourner en
+root, vérifie les versions de zig et de cargo-zigbuild écrites dans le script, lance
+`cargo test --locked` d'abord, et vérifie que chaque programme est lié statiquement. La
+version de Rust est figée dans [`rust-toolchain.toml`](rust-toolchain.toml).
+
+`cargo test` (sans réseau) : réglages et valeurs du programme, adresses des listes des
+applis comparées au code des applis (`tests/upstream/apps.toml`), règles des applis, part
+testée, retrait des refusés, manifeste inchangé, commit GitHub contre un faux serveur,
+fichiers signés et `geohash.json`, fichier d'état, contrôles de la clé et de l'horloge, aucune connexion directe dans le programme,
+fichiers et services de `setup`, mise à jour d'un compte plus ancien, et le secret
+qu'aucune commande n'affiche. Les fichiers signés de `tests/signed/` sont aussi lus par les
+tests de `crates/b2-lists`, avec les contrôles des nœuds. Après un changement de leur
+format : `GEO_LISTS_WRITE_FIXTURES=1 cargo test`.

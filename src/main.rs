@@ -16,11 +16,13 @@
 //! 5. sends them to the publication repository as one commit when they changed, and the
 //!    signed lists to the relays of `[recommended]`, through Tor.
 
+mod checks;
 mod config;
 mod github;
 mod lists;
 mod recommended;
 mod setup;
+mod state;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -38,7 +40,7 @@ use lists::{CheckEntry, Health, ListEntry, Manifest, RelayHealth};
 
 #[derive(Parser)]
 #[command(
-    version,
+    version = env!("GEO_LISTS_VERSION"),
     about = "Geohash relay lists for B2 nodes, kept on wvmscs/nodusretis-org"
 )]
 struct Cli {
@@ -62,6 +64,9 @@ enum Command {
     },
     /// Check the settings file and say where things are.
     Settings,
+    /// Check the conditions of a run (token and its rights, clock, key of the lists, Tor)
+    /// without running; exit 1 when one is missing.
+    Check,
     /// Create the key of the recommended lists (B2_LISTS_SECRET= in the token file) when
     /// there is none, and print its public key: B2_LISTS_KEY of the nodes.
     Keygen,
@@ -162,7 +167,8 @@ async fn tor(config: &Config, state: &Path) -> Result<Arc<dyn Connector>> {
     Ok(Arc::new(Arti::bootstrap(&dir).await?))
 }
 
-async fn fetch(config: &Config, state: &Path, tor: &dyn Connector) -> Result<()> {
+/// Returns the relays read from each list: (name, count).
+async fn fetch(config: &Config, state: &Path, tor: &dyn Connector) -> Result<Vec<(String, usize)>> {
     let upstream_dir = state.join(UPSTREAM);
     std::fs::create_dir_all(&upstream_dir).with_context(|| upstream_dir.display().to_string())?;
     // Every list first: a network failure stops the run before anything is written.
@@ -211,7 +217,7 @@ async fn fetch(config: &Config, state: &Path, tor: &dyn Connector) -> Result<()>
     let mut json = serde_json::to_string_pretty(&remembered)?;
     json.push('\n');
     write_if_changed(&state.join(STATE), &json)?;
-    Ok(())
+    Ok(dirs.iter().map(|(n, d)| (n.clone(), d.len())).collect())
 }
 
 async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result<()> {
@@ -292,7 +298,8 @@ async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result
     Ok(())
 }
 
-fn publish(config: &Config, settings: &Path, state: &Path) -> Result<()> {
+/// Returns, per list: (name, relays published, relays left out).
+fn publish(config: &Config, settings: &Path, state: &Path) -> Result<Vec<(String, usize, usize)>> {
     let out = &state.join(PUBLISHED);
     std::fs::create_dir_all(out).with_context(|| out.display().to_string())?;
     let previous = read_manifest(out)?;
@@ -301,6 +308,7 @@ fn publish(config: &Config, settings: &Path, state: &Path) -> Result<()> {
     let refused = lists::refused(health.as_ref());
     let stamp = now();
     let mut entries = Vec::new();
+    let mut counts = Vec::new();
     let mut changed = false;
     for s in &config.source {
         let platform = s.platform()?;
@@ -325,6 +333,7 @@ fn publish(config: &Config, settings: &Path, state: &Path) -> Result<()> {
             dir.len(),
             removed
         );
+        counts.push((s.name.clone(), dir.len(), removed));
         entries.push(ListEntry {
             name: s.name.clone(),
             platform: platform.as_str().to_owned(),
@@ -368,7 +377,7 @@ fn publish(config: &Config, settings: &Path, state: &Path) -> Result<()> {
             "lists unchanged"
         }
     );
-    Ok(())
+    Ok(counts)
 }
 
 /// Signs the recommended lists and the manifest's description into `<state>/published-lists`
@@ -391,6 +400,24 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
     std::fs::create_dir_all(&out).with_context(|| out.display().to_string())?;
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let mut changed = false;
+    // A list no longer published (left empty) leaves the folder: only the files of this
+    // run stay.
+    let keep: Vec<String> = recommended::lists(r)
+        .iter()
+        .map(|(n, _)| format!("{n}.json"))
+        .chain([recommended::GEOHASH_FILE.to_owned()])
+        .collect();
+    for entry in std::fs::read_dir(&out).with_context(|| out.display().to_string())? {
+        let path = entry?.path();
+        let name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or_default();
+        if !keep.iter().any(|k| k == name) {
+            std::fs::remove_file(&path).with_context(|| path.display().to_string())?;
+            changed = true;
+        }
+    }
     for (name, relays) in recommended::lists(r) {
         let file = out.join(format!("{name}.json"));
         let previous = read_opt(&file)?;
@@ -449,15 +476,15 @@ async fn send_to_relays(
     settings: &Path,
     state: &Path,
     tor: Arc<dyn Connector>,
-) -> Result<()> {
+) -> Result<Option<(usize, usize)>> {
     let Some(r) = &config.recommended else {
-        return Ok(());
+        return Ok(None);
     };
     if r.relays.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let Some(key) = recommended::secret(settings)? else {
-        return Ok(());
+        return Ok(None);
     };
     let events: Vec<String> = signed_files(config, state)?
         .into_iter()
@@ -466,7 +493,7 @@ async fn send_to_relays(
         .collect();
     let n = recommended::send_to_relays(&r.relays, &events, &key, tor).await;
     println!("recommended lists: on {n} of {} relay(s)", r.relays.len());
-    Ok(())
+    Ok(Some((n, r.relays.len())))
 }
 
 /// Sends the published files when the manifest differs from the last one sent (also
@@ -522,20 +549,99 @@ async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
     Ok(())
 }
 
-/// One whole run.
+/// The conditions of a run, Tor excepted (see `checks.rs`).
+async fn conditions(config: &Config, settings: &Path) -> Vec<checks::Check> {
+    let mut all = checks::github(config, settings).await;
+    all.push(checks::key(config, settings));
+    all
+}
+
+/// One whole run. Its state goes to `<state>/geo-lists.prom`, also when it fails.
 async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     let state = config.state_dir()?;
     std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
-    let tor = tor(config, &state).await?;
-    fetch(config, &state, tor.as_ref()).await?;
+    let mut report = state::State {
+        last_success: state::State::previous_success(&state),
+        ..state::State::default()
+    };
+    let result = run_steps(config, settings, push, &state, &mut report).await;
+    report.last_run = time::OffsetDateTime::now_utc().unix_timestamp();
+    if result.is_ok() && push {
+        report.last_success = Some(report.last_run);
+    }
+    report.write(&state)?;
+    result
+}
+
+async fn run_steps(
+    config: &Config,
+    settings: &Path,
+    push: bool,
+    state: &Path,
+    report: &mut state::State,
+) -> Result<()> {
+    // The state file always says the truth about each check, so that the supervision sees
+    // a missing token. A run that sends nothing does not need the token nor its rights.
+    report.checks = conditions(config, settings).await;
+    if let Some(why) = checks::failures(&checks::needed(&report.checks, push)) {
+        bail!("run refused: {why}");
+    }
+    let tor = match tor(config, state).await {
+        Ok(t) => {
+            report.checks.push(checks::Check {
+                name: "tor",
+                failure: None,
+            });
+            t
+        }
+        Err(e) => {
+            report.checks.push(checks::Check {
+                name: "tor",
+                failure: Some(format!("{e:#}")),
+            });
+            return Err(e.context("run refused: Tor does not connect"));
+        }
+    };
+    let read = fetch(config, state, tor.as_ref()).await?;
     let tor_for_relays = tor.clone();
-    check(config, &state, tor).await?;
-    publish(config, settings, &state)?;
+    check(config, state, tor).await?;
+    let published = publish(config, settings, state)?;
+    report.sources = read
+        .into_iter()
+        .map(|(name, n)| {
+            let (p, r) = published
+                .iter()
+                .find(|(s, _, _)| *s == name)
+                .map_or((0, 0), |(_, p, r)| (*p, *r));
+            (name, n, p, r)
+        })
+        .collect();
     if push {
-        send(config, settings, &state).await?;
-        send_to_relays(config, settings, &state, tor_for_relays).await?;
+        send(config, settings, state).await?;
+        report.relays_accepted = send_to_relays(config, settings, state, tor_for_relays).await?;
     }
     Ok(())
+}
+
+/// `geo-lists check`: every condition of a sending run, Tor included; prints one line
+/// each. `Ok(false)` when one is missing.
+async fn check_all(config: &Config, settings: &Path) -> Result<bool> {
+    let mut all = conditions(config, settings).await;
+    let state = config.state_dir()?;
+    all.push(match tor(config, &state).await {
+        Ok(_) => checks::Check {
+            name: "tor",
+            failure: None,
+        },
+        Err(e) => checks::Check {
+            name: "tor",
+            failure: Some(format!("{e:#}")),
+        },
+    });
+    for c in &all {
+        println!("{}", c.line());
+    }
+    Ok(checks::failures(&all).is_none())
 }
 
 /// Seconds until the next `hh:mm` UTC.
@@ -587,7 +693,29 @@ async fn main() -> Result<()> {
     match cli.command {
         Command::Serve => serve(&path).await,
         Command::Run { no_push } => run_once(&Config::load(&path)?, &path, !no_push).await,
-        Command::Setup { files_only } => setup::run(&path, files_only),
+        Command::Setup { files_only } => {
+            setup::run(&path, files_only)?;
+            if files_only {
+                return Ok(());
+            }
+            // The service starts only when every condition holds.
+            if check_all(&Config::load(&path)?, &path).await? {
+                setup::start()
+            } else {
+                println!(
+                    "the service is enabled but not started: complete what is missing, then \
+                     geo-lists check, then systemctl --user restart geo-lists"
+                );
+                Ok(())
+            }
+        }
+        Command::Check => {
+            if check_all(&Config::load(&path)?, &path).await? {
+                Ok(())
+            } else {
+                std::process::exit(1)
+            }
+        }
         Command::Keygen => {
             let key = match recommended::secret(&path)? {
                 Some(k) => {
@@ -604,28 +732,28 @@ async fn main() -> Result<()> {
                     recommended::key_from_hex(&hex)?
                 }
             };
-            println!(
-                "public key (B2_LISTS_KEY of the nodes): {}",
-                recommended::public_hex(&key)
-            );
+            let public = recommended::public_hex(&key);
+            println!("public key (B2_LISTS_KEY of the nodes): {public}");
+            if config::set_public_key(&path, &public)? {
+                println!("written in {}: public_key = \"{public}\"", path.display());
+            } else {
+                println!(
+                    "[recommended] public_key of {} is kept; `geo-lists check` compares it \
+                     with this key",
+                    path.display()
+                );
+            }
             Ok(())
         }
         Command::Settings => {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("settings file {}", path.display()))?;
             let c = Config::load(&path)?;
-            let (hh, mm) = c.schedule.time()?;
             println!("settings: {} (valid)", path.display());
             println!("working files: {}", c.state_dir()?.display());
-            println!(
-                "Tor: {}",
-                c.network
-                    .tor_socks
-                    .map_or("inside the program".to_owned(), |a| format!("SOCKS {a}"))
-            );
-            println!(
-                "sends to: {} {}/{}",
-                c.publish.repository, c.publish.branch, c.publish.directory
-            );
-            println!("daily run: {hh:02}:{mm:02} UTC");
+            for (name, value, from) in c.origins(&text) {
+                println!("{name} = {value} ({from})");
+            }
             println!(
                 "GitHub token: {}",
                 if config::token(&path)?.is_some() {
@@ -639,5 +767,160 @@ async fn main() -> Result<()> {
             );
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use geohash_relays_net::nostr::Event;
+
+    /// An account with the template settings, its `public_key` replaced by the key of a
+    /// new secret, kept in the token file.
+    fn account() -> (tempfile::TempDir, PathBuf, String) {
+        let d = tempfile::tempdir().unwrap();
+        let settings = d.path().join("geo-lists.toml");
+        let secret = recommended::new_secret_hex();
+        let public = recommended::public_hex(&recommended::key_from_hex(&secret).unwrap());
+        let text: String = config::EXAMPLE
+            .lines()
+            .filter(|l| !l.starts_with("public_key = "))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        std::fs::write(&settings, text).unwrap();
+        assert!(config::set_public_key(&settings, &public).unwrap());
+        std::fs::write(
+            config::token_path(&settings),
+            format!("GH_TOKEN=x\n{}={secret}\n", recommended::SECRET),
+        )
+        .unwrap();
+        (d, settings, public)
+    }
+
+    /// E8, E11: every signed file is valid, signed by the key the nodes know, and
+    /// `geohash.json` gives the SHA-256 of the manifest written. With
+    /// `GEO_LISTS_WRITE_FIXTURES=1`, the files are also copied to `tests/signed/`: the tests
+    /// of `b2-lists` read them with the nodes' own checks.
+    #[test]
+    fn the_nodes_can_read_what_is_signed() {
+        let (d, settings, public) = account();
+        let config = Config::load(&settings).unwrap();
+        let state = d.path().join("state");
+        let manifest = "{\"lists\":[]}\n";
+        assert!(sign(&config, &settings, &state, manifest).unwrap());
+        let out = state.join(SIGNED);
+        let mut names: Vec<String> = std::fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [
+                "b2-relays.json",
+                "blossom-servers.json",
+                "dm-relays.json",
+                "geohash.json",
+                "server-relays.json"
+            ]
+        );
+        for name in &names {
+            let e: Event =
+                serde_json::from_str(&std::fs::read_to_string(out.join(name)).unwrap()).unwrap();
+            assert!(e.verify().is_ok(), "{name}");
+            assert_eq!(e.pubkey, public, "{name}");
+        }
+        let g: Event =
+            serde_json::from_str(&std::fs::read_to_string(out.join("geohash.json")).unwrap())
+                .unwrap();
+        assert_eq!(
+            g.tag_value("x"),
+            Some(lists::sha256_hex(manifest.as_bytes()).as_str())
+        );
+        if std::env::var_os("GEO_LISTS_WRITE_FIXTURES").is_some() {
+            let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signed");
+            std::fs::create_dir_all(&fixtures).unwrap();
+            for name in &names {
+                std::fs::copy(out.join(name), fixtures.join(name)).unwrap();
+            }
+            std::fs::write(fixtures.join("public_key"), format!("{public}\n")).unwrap();
+            std::fs::write(fixtures.join("manifest.json"), manifest).unwrap();
+        }
+    }
+
+    /// The signed files of `tests/signed/` are still what this version writes: same kinds
+    /// and tags, valid signatures.
+    #[test]
+    fn the_fixtures_match_this_version() {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/signed");
+        let public = std::fs::read_to_string(fixtures.join("public_key")).unwrap();
+        let manifest = std::fs::read_to_string(fixtures.join("manifest.json")).unwrap();
+        let (d, settings, _) = account();
+        let config = Config::load(&settings).unwrap();
+        let state = d.path().join("state");
+        sign(&config, &settings, &state, &manifest).unwrap();
+        for entry in std::fs::read_dir(state.join(SIGNED)).unwrap() {
+            let name = entry.unwrap().file_name();
+            let read = |dir: &Path| -> Event {
+                serde_json::from_str(&std::fs::read_to_string(dir.join(&name)).unwrap()).unwrap()
+            };
+            let (fixture, now) = (read(&fixtures), read(&state.join(SIGNED)));
+            assert!(fixture.verify().is_ok(), "{name:?}");
+            assert_eq!(fixture.pubkey, public.trim(), "{name:?}");
+            assert_eq!(
+                (fixture.kind, &fixture.tags, &fixture.content),
+                (now.kind, &now.tags, &now.content),
+                "{name:?}: run the tests with GEO_LISTS_WRITE_FIXTURES=1"
+            );
+        }
+    }
+
+    /// E12: the network library is built with Tor mandatory. Its features `bitchat`,
+    /// `bitchat-android`, `client` and `census` bring direct connections: none is allowed.
+    #[test]
+    fn no_direct_connection_is_built() {
+        let manifest: toml::Table = toml::from_str(include_str!("../Cargo.toml")).unwrap();
+        let net = &manifest["dependencies"]["geohash-relays-net"];
+        assert_eq!(net["default-features"].as_bool(), Some(false));
+        let mut features: Vec<&str> = net["features"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| f.as_str().unwrap())
+            .collect();
+        features.sort();
+        assert_eq!(features, ["arti", "console"]);
+        // Only geo-lists uses the library: no other crate can add a feature.
+        let lock = include_str!("../Cargo.lock");
+        let users = lock
+            .split("[[package]]")
+            .filter(|p| p.contains("\n \"geohash-relays-net\""))
+            .count();
+        assert_eq!(users, 1, "only geo-lists depends on geohash-relays-net");
+    }
+
+    /// D bis: a list left empty leaves the folder, and a second run with the same lists
+    /// writes nothing more.
+    #[test]
+    fn the_signed_files_do_not_grow() {
+        let (d, settings, _) = account();
+        let state = d.path().join("state");
+        let config = Config::load(&settings).unwrap();
+        assert!(sign(&config, &settings, &state, "{}").unwrap());
+        assert!(
+            !sign(&config, &settings, &state, "{}").unwrap(),
+            "nothing changed"
+        );
+        let text = std::fs::read_to_string(&settings)
+            .unwrap()
+            .lines()
+            .filter(|l| !l.starts_with("dm_relays = "))
+            .map(|l| format!("{l}\n"))
+            .collect::<String>();
+        std::fs::write(&settings, text).unwrap();
+        let config = Config::load(&settings).unwrap();
+        assert!(sign(&config, &settings, &state, "{}").unwrap());
+        assert!(!state.join(SIGNED).join("dm-relays.json").exists());
+        assert_eq!(std::fs::read_dir(state.join(SIGNED)).unwrap().count(), 4);
     }
 }

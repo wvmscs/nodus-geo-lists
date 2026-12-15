@@ -3,16 +3,22 @@
 #
 # geo-lists, a user service (systemd --user): one run a day at the time of
 # ~/.config/b2/geo-lists.toml. Token: ~/.config/b2/geo-lists.env. Nothing runs as root.
-# Written and started by `geo-lists setup` (in ~/.local/share/systemd/user); to run without an open session:
-# loginctl enable-linger <account>
+# Written by `geo-lists setup` (in ~/.local/share/systemd/user), started once every check
+# passes. To run without an open session: loginctl enable-linger <account>.
+# Options: https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html
+# and https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
 [Unit]
 Description=Geohash relay lists for B2 nodes (daily)
 
 [Service]
+# simple: the program stays in the foreground and waits for the time of the run (Type=).
 Type=simple
 ExecStart=%h/.local/bin/geo-lists serve
+# A crash or an error exit starts it again (Restart=), ten minutes later (RestartSec=).
+# A refused run is not an error exit: the service waits for the next day.
 Restart=on-failure
 RestartSec=10min
+# The program and its children never gain privileges (NoNewPrivileges=, systemd.exec).
 NoNewPrivileges=yes
 
 [Install]

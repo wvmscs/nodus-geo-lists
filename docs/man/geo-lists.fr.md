@@ -2,7 +2,7 @@
 SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
 SPDX-License-Identifier: GPL-3.0-or-later
 -->
-<!-- translation of en: 29e5b973534a -->
+<!-- translation of en: d84cc71e9a49 -->
 
 # geo-lists - tient à jour les listes de relais geohash des nœuds NodusRetis
 
@@ -12,6 +12,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 ## DESCRIPTION
 
+Avant chaque passage, geo-lists contrôle son compte. Si un contrôle échoue, il ne publie rien et dit quoi corriger.
 geo-lists télécharge les listes de relais des applis bitchat, teste une partie de leurs
 relais à travers Tor, retire les relais qui refusent NodusRetis, signe les listes
 recommandées et envoie le résultat au dépôt de publication. Il tourne une fois par jour,
@@ -19,11 +20,12 @@ en service utilisateur. Il ne joint jamais une liste ni un relais sans Tor.
 
 ## COMMANDES
 
-- `setup [--files-only]`: Prépare le compte, sans root : fichiers de réglages et de jeton s'ils manquent, puis les services utilisateur, activés et démarrés.
+- `setup [--files-only]`: Prépare le compte, sans root : fichiers de réglages et de jeton s'ils manquent, puis les services utilisateur. Les services démarrent seulement quand tous les contrôles passent.
 - `serve`: Un passage chaque jour à `[schedule] daily_at_utc`. C'est le service utilisateur `geo-lists`.
 - `run [--no-push]`: Un passage maintenant. Avec `--no-push`, les fichiers restent dans *état*`/published`.
 - `settings`: Vérifie le fichier de réglages et montre où sont les fichiers.
-- `keygen`: Crée la clé des listes recommandées s'il n'y en a pas, et affiche sa clé publique. N'affiche jamais la clé secrète.
+- `check`: Fait les contrôles d'un passage (jeton, droit d'écriture, horloge, clé des listes, Tor) et affiche une ligne pour chacun, avec ce qu'il faut corriger. Code de sortie 1 si l'un échoue.
+- `keygen`: Crée la clé des listes recommandées s'il n'y en a pas, et affiche sa ligne `public_key` pour les réglages. N'affiche jamais la clé secrète.
 
 ## OPTIONS
 
@@ -39,10 +41,11 @@ en service utilisateur. Il ne joint jamais une liste ni un relais sans Tor.
 - `~/.config/b2/geo-lists.toml`: Réglages.
 - `~/.config/b2/geo-lists.env`: Jetons et clés, mode 600.
 - `~/.local/state/geo-lists/`: Fichiers de travail : listes, verdicts, fichiers envoyés, état de Tor. Seul le dernier état est gardé.
+- `~/.local/state/geo-lists/geo-lists.prom`: État du dernier passage, pour la supervision : date du dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et retirés.
 
 ## EXEMPLES
 
-- `geo-lists settings`: Vérifie les réglages avant le premier passage.
+- `geo-lists check`: Contrôle le compte avant le premier passage.
 - `geo-lists run --no-push`: Passage d'essai qui n'envoie rien.
 - `journalctl --user -u geo-lists`: Lit le résultat des passages.
 

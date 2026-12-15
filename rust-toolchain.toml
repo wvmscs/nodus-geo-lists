@@ -1,0 +1,13 @@
+# SPDX-FileCopyrightText: 2026 William VITAL, FR (wvmscs)
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# The version of Rust that builds the geo-lists packages. Reason:
+# docs/decisions/2026-12-14-geo-lists-pinned-toolchain.md. rustup reads this file in
+# tools/geo-lists and installs this version when it is missing
+# (https://rust-lang.github.io/rustup/overrides.html#the-toolchain-file).
+
+[toolchain]
+channel = "1.92.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-unknown-linux-musl", "aarch64-unknown-linux-musl"]

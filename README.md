@@ -12,11 +12,16 @@ each release by `scripts/mk_install/geo-lists-refresh.sh`). One static program w
 inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day on a
 server dedicated to it. Nodes test nothing: they receive lists already sorted.
 
-French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.fr.md](INSTALL.fr.md)
-([INSTALL.md](INSTALL.md)).
+French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.md](INSTALL.md)
+([INSTALL.fr.md](INSTALL.fr.md)). Requirements and how each one is checked:
+[SPEC.md](SPEC.md) ([SPEC.fr.md](SPEC.fr.md)).
 
 ## A daily run
 
+0. **Check** the account: the GitHub token is set and can write to the publication
+   repository, the clock is right (5 minutes at most from GitHub's clock), the secret key
+   of the lists is the one the nodes know (`[recommended] public_key`), and Tor
+   connects. When a check fails, the run publishes nothing and says what to correct.
 1. **Fetch** each bitchat app's list where the app downloads it (iOS:
    `relays/online_relays_gps.csv` of bitchat; Android: `nostr_relays.csv` of georelays),
    through Tor. A list the app would refuse (no relay, an iOS host at two places) is
@@ -59,15 +64,20 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 
 | Command | Does |
 | --- | --- |
-| `geo-lists setup` | Prepares the account, without root: settings and token files when absent, the user services (written to `~/.local/share/systemd/user/`, pointing to the program wherever it is), then `systemctl --user` enable and restart of `geo-lists`. |
+| `geo-lists setup` | Prepares the account, without root: settings and token files when absent, the user services (written to `~/.local/share/systemd/user/`, pointing to the program wherever it is), enabled. The service starts only when every check passes. |
+| `geo-lists check` | Does the checks of a run and prints one line for each (`ok` or `missing`, with what to correct). Publishes nothing. Exit status 1 when one fails. |
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`. |
-| `geo-lists settings` | Checks the settings and says where things are. |
-| `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, and prints its public key: `B2_LISTS_KEY` of the nodes. Never prints the secret key. |
+| `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
+| `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
+| `geo-lists --version` | The version and the commit of the sources. |
 
 geo-lists is installed and runs in an ordinary account as a `systemd --user` service; nothing is installed or run as root (the `.deb` is extracted with `dpkg-deb -x … ~/.local` and refuses `apt install`).
-Everything comes from the settings file ([`package/geo-lists.toml`](package/geo-lists.toml),
-written as `~/.config/b2/geo-lists.toml` by `setup`); the GitHub token from `GH_TOKEN` in
+Each setting has one source. Its default value is in the program; the settings file
+([`package/geo-lists.toml`](package/geo-lists.toml), written as
+`~/.config/b2/geo-lists.toml` by `setup`) shows it in a comment, and a line of the file
+replaces it. A setting absent from the file takes the program's value, so an update needs
+no change to the file. the GitHub token from `GH_TOKEN` in
 the environment, else the line `GH_TOKEN=` of `~/.config/b2/geo-lists.env` (mode 600). Tor: inside the program, or a running Tor
 (`[network] tor_socks`); lists and relays are never reached directly. GitHub's API is
 reached directly.
@@ -93,35 +103,35 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
-| `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, the signed lists. | Each run. |
+| `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`. | Each run. |
+| `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
+| `geo-lists.prom` | The state of the last run (Metrics). | Each run. |
 | `tor/` | The state of the Tor client inside the program. | By Tor. |
 
 The publication repository receives one commit on the days the lists change.
 
 ### Metrics
 
-None. Reason: geo-lists has no network listener. The service (`geo-lists serve`) sleeps
-until the daily run, does one run, and sleeps again. A metrics endpoint would open a port
-on the publication server for one run a day.
+geo-lists has no network listener. At the end of each run, refused or not, it writes the
+file `<state>/geo-lists.prom`, in the Prometheus text format. The file is written to a
+temporary file, then renamed: it is never read half written. The agent of the supervision
+reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 
-The result of each run is in the journal (`journalctl --user -u geo-lists`, or
-`-u geo-lists-now` for a run started by hand). Each run writes:
+| Metric | Meaning |
+| --- | --- |
+| `geo_lists_build_info{version,commit}` | 1; the version and the commit of the program. |
+| `geo_lists_last_run_timestamp_seconds` | Time of the last run. |
+| `geo_lists_last_success_timestamp_seconds` | Time of the last run that sent the lists, or found them already sent. Kept from run to run. |
+| `geo_lists_check_ok{check}` | 1 or 0 for each check: `token`, `push`, `clock`, `key`, `tor`. |
+| `geo_lists_source_relays{source}` | Relays read from each list. |
+| `geo_lists_published_relays{source}`, `geo_lists_removed_relays{source}` | Relays published and left out, for each list. |
+| `geo_lists_relays_accepted`, `geo_lists_relays_total` | Relays that accepted the signed lists, of those of `[recommended] relays`. |
 
-- the relays read from each list (`ios: N relays`, `android: N relays`) and their union;
-- the relays tested that day and the verdicts (`usable`, `refused`, `no answer`,
-  `not tested yet`);
-- the relays published and left out for each list;
-- the recommended lists: signed, or not signed because there is no key yet;
-- the relays that accepted the signed lists (`on N of M relay(s)`);
-- the commit sent to the publication repository, or `already sent`;
-- an error, with `run failed:` or `run skipped:`.
+The supervision alerts when the last success is older than 26 hours, or when a check is 0.
 
-The verdict on each relay is also kept in `health.json`, in the working files
-(`geo-lists settings` shows where).
-
-Planned, when the supervision reads it: an optional text file in the Prometheus text
-format, written at the end of each run (date of the last run and of the last success,
-counts above). No port.
+The journal (`journalctl --user -u geo-lists`, or `-u geo-lists-now` for a run started by
+hand) gives the details of each run: the relays tested and their verdicts, the commit
+sent, or the error (`run refused:`, `run failed:`, `run skipped:`).
 
 ### Manual
 
@@ -141,7 +151,7 @@ This README, [INSTALL.md](INSTALL.md), `geo-lists --help`, and the man page
 
 ### Recommendations and estimates
 
-Estimates from the code, not measured yet:
+Estimates from the code. The state file then gives the real counts of each run:
 
 - Disk: a few hundred kB for the lists and verdicts, plus the Tor cache (some MB).
 - Network: once a day, two lists of some tens of kB, the NIP-11 document of about
@@ -154,8 +164,17 @@ Estimates from the code, not measured yet:
 
 ## Building and testing
 
-`package/build.sh` builds the packages (`cargo zigbuild`, musl, x86_64 and aarch64; `.deb`
-and `.tar.gz`; `SHA256SUMS`).
+`package/build.sh` builds the packages: a static program (`cargo zigbuild`, musl, x86_64
+and aarch64), each as a `.deb` and a `.tar.gz`, with the man pages and `SHA256SUMS`. It
+refuses to run as root, checks the versions of zig and cargo-zigbuild written in the
+script, runs `cargo test --locked` first, and checks that each program is statically
+linked. The version of Rust is pinned in [`rust-toolchain.toml`](rust-toolchain.toml).
 
-`cargo test` (offline): settings, the apps' rules, the part tested by each run, the removal
-of refused relays, an unchanged manifest, the GitHub commit against a fake server, the files and services of `setup`.
+`cargo test` (offline): settings and their built-in values, the addresses of the apps'
+lists against the apps' code (`tests/upstream/apps.toml`), the apps' rules, the part tested
+by each run, the removal of refused relays, an unchanged manifest, the GitHub commit
+against a fake server, the signed files and `geohash.json`, the state file, the checks of
+the key and the clock, no direct connection built into the program, the files and services of `setup`, an update of an older account,
+and the secret that no command prints. The signed files of `tests/signed/` are also read by
+the tests of `crates/b2-lists`, with the nodes' own checks. After a change of their format:
+`GEO_LISTS_WRITE_FIXTURES=1 cargo test`.
