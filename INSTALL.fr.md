@@ -30,7 +30,7 @@ Version de référence en anglais : [INSTALL.md](INSTALL.md).
 
 | Étape | Commande | Résultat |
 | --- | --- | --- |
-| 1. Vérifier le paquet | `sha256sum -c --ignore-missing SHA256SUMS` dans le dossier de `geo-lists_<version>_amd64.deb` et `SHA256SUMS` | `OK` |
+| 1. Télécharger et vérifier | Depuis la release `geo-lists-<version>` de https://github.com/wvmscs/nodusretis-org/releases, télécharger `geo-lists_<version>_amd64.deb` et `SHA256SUMS.asc`. Dans leur dossier : `sha256sum -c --ignore-missing SHA256SUMS.asc`. Pour vérifier aussi la signature : `gpg --verify SHA256SUMS.asc`, après avoir importé la clé `signer.pub.asc` du dépôt. | `OK` |
 | 2. L'extraire | `dpkg-deb -x geo-lists_<version>_amd64.deb ~/.local` | `~/.local/bin/geo-lists --version` affiche la version et le commit. Le paquet refuse `apt install` et `dpkg -i`. |
 | 3. Préparer le compte | `~/.local/bin/geo-lists setup` | Il écrit `~/.config/b2/geo-lists.toml` (réglages), `~/.config/b2/geo-lists.env` (jeton et clé, lisible par le compte seul) et les services. Il active le service, mais le démarre seulement quand tous les contrôles passent, et il liste ce qui manque. |
 | 4. Jeton | Compléter la ligne `GH_TOKEN=` de `~/.config/b2/geo-lists.env` | — |
