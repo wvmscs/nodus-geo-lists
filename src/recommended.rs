@@ -59,6 +59,8 @@ pub fn lists(r: &Recommended) -> Vec<(&'static str, &[String])> {
         ("b2-relays", r.b2_relays.as_slice()),
         ("dm-relays", r.dm_relays.as_slice()),
         ("server-relays", r.server_relays.as_slice()),
+        ("inbox-relays", r.inbox_relays.as_slice()),
+        ("directory-relays", r.directory_relays.as_slice()),
         (BLOSSOM, r.blossom_servers.as_slice()),
         (PROPOSED, r.proposed_channels.as_slice()),
     ]

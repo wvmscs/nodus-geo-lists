@@ -78,6 +78,12 @@ b2_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub", "wss://nostr21.com"]
 # Relays of a new permanent server (NIP-29): the primary relay, then the backup relay.
 server_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
+# Relays for the inboxes of the private messages between B2 nodes (NIP-17): each node
+# draws 2 of them. Empty: not published, each node names the hard-coded relays.
+inbox_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
+# Directories where each node also publishes the list of its inbox (kind 10050). Empty:
+# not published, the nodes keep their built-in directories.
+#directory_relays = []
 # Blossom servers (https://, best first), for the files too large for the links.
 blossom_servers = ["https://blossom001.nodusretis.org", "https://nostr.download"]
 # Channels proposed to the users at the first start and after each new version, in this

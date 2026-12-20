@@ -59,6 +59,14 @@ pub struct Recommended {
     pub dm_relays: Vec<String>,
     #[serde(default)]
     pub server_relays: Vec<String>,
+    /// Relays for the inboxes of the private messages between B2 nodes (NIP-17): each
+    /// node draws 2 of them.
+    #[serde(default)]
+    pub inbox_relays: Vec<String>,
+    /// Directories where each node also publishes the list of its inbox (kind 10050).
+    /// Empty: the nodes keep their built-in directories.
+    #[serde(default)]
+    pub directory_relays: Vec<String>,
     /// Blossom servers (`https://`, best first), for the files too large for the links.
     #[serde(default)]
     pub blossom_servers: Vec<String>,
