@@ -67,20 +67,24 @@ choisir la sienne. Après un changement de l'heure du passage :
 
 ## Mettre à jour
 
-Ce qui change avec la version 0.4.0 :
+Ce qui change avec la version 0.5.0 :
 
 | Élément | Changement | Action |
 | --- | --- | --- |
 | Le programme et le manuel | Remplacés | Étape 2 |
 | Les services | Réécrits | Étape 3 |
-| `geo-lists.toml` : `[recommended] public_key` | Nouveau. Obligatoire quand `[recommended]` est là. | Ajouter la ligne qu'affiche `geo-lists check`. |
+| `geo-lists.toml` : `[recommended] inbox_relays` | Nouveau : les relais des boîtes de réception des messages privés entre nœuds B2. Absent ou vide : la liste n'est pas publiée, et chaque nœud donne les relais en dur. | Dans la section `[recommended]`, ajouter `inbox_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]` |
+| `geo-lists.toml` : `[recommended] directory_relays` | Nouveau : les annuaires où chaque nœud publie la liste de sa boîte. Absent ou vide : pas publiée, les nœuds gardent leurs annuaires intégrés. | Aucune |
 | `geo-lists.toml` : autres réglages | Inchangés. Un réglage absent prend la valeur du programme. | Aucune |
-| `geo-lists.env`, fichiers de travail | Inchangés ; `geo-lists.prom` est nouveau | Aucune |
-| Supervision | Nouvelle cible | Étape 9 |
+| `geo-lists.env`, fichiers de travail, supervision | Inchangés | Aucune |
+
+Depuis une version plus ancienne que 0.4.0, ajouter aussi la ligne `[recommended]
+public_key` qu'affiche `geo-lists check`, et la cible de supervision (étape 9).
 
 Puis : étape 1, étape 2, `~/.local/bin/geo-lists setup` (il garde les réglages, le jeton,
 la clé et les fichiers de travail, et redémarre le service quand tous les contrôles
-passent), puis `~/.local/bin/geo-lists check`.
+passent), puis `~/.local/bin/geo-lists check`. Le passage suivant publie
+`inbox-relays.json` ; pour un passage tout de suite : `systemctl --user start geo-lists-now`.
 
 ## Clé des listes
 
