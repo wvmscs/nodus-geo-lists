@@ -821,6 +821,7 @@ mod tests {
                 "blossom-servers.json",
                 "dm-relays.json",
                 "geohash.json",
+                "inbox-relays.json",
                 "server-relays.json"
             ]
         );
@@ -921,6 +922,6 @@ mod tests {
         let config = Config::load(&settings).unwrap();
         assert!(sign(&config, &settings, &state, "{}").unwrap());
         assert!(!state.join(SIGNED).join("dm-relays.json").exists());
-        assert_eq!(std::fs::read_dir(state.join(SIGNED)).unwrap().count(), 4);
+        assert_eq!(std::fs::read_dir(state.join(SIGNED)).unwrap().count(), 5);
     }
 }
