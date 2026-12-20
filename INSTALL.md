@@ -63,20 +63,24 @@ own. After changing the time of the run: `systemctl --user restart geo-lists`.
 
 ## Updating
 
-What changes in version 0.4.0:
+What changes in version 0.5.0:
 
 | Item | Change | Action |
 | --- | --- | --- |
 | The program and the manual | Replaced | Step 2 |
 | The services | Written again | Step 3 |
-| `geo-lists.toml`: `[recommended] public_key` | New. Needed when `[recommended]` is there. | Add the line that `geo-lists check` prints. |
+| `geo-lists.toml`: `[recommended] inbox_relays` | New: the relays of the inboxes of the private messages between B2 nodes. Absent or empty: the list is not published, and each node names the hard-coded relays. | In the section `[recommended]`, add `inbox_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]` |
+| `geo-lists.toml`: `[recommended] directory_relays` | New: the directories where each node publishes the list of its inbox. Absent or empty: not published, the nodes keep their built-in directories. | None |
 | `geo-lists.toml`: other settings | Unchanged. An absent setting takes the program's value. | None |
-| `geo-lists.env`, working files | Unchanged; `geo-lists.prom` is new | None |
-| Supervision | New target | Step 9 |
+| `geo-lists.env`, working files, supervision | Unchanged | None |
+
+From a version older than 0.4.0, also add the line `[recommended] public_key` that
+`geo-lists check` prints, and add the supervision target (step 9).
 
 Then: step 1, step 2, `~/.local/bin/geo-lists setup` (it keeps the settings, the token, the
 key and the working files, and starts the service again when every check passes), then
-`~/.local/bin/geo-lists check`.
+`~/.local/bin/geo-lists check`. The next run publishes `inbox-relays.json`; for one run now:
+`systemctl --user start geo-lists-now`.
 
 ## Key of the lists
 
