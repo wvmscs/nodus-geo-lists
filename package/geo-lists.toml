@@ -75,7 +75,7 @@ relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 # Relays of the link between B2 nodes.
 b2_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 # Relays of the private messages with the bitchat apps (bitchat's own relays).
-dm_relays = ["wss://relay.damus.io", "wss://nos.lol", "wss://relay.primal.net", "wss://offchain.pub", "wss://nostr21.com"]
+dm_relays = ["wss://relay.primal.net", "wss://relay.ditto.pub", "wss://nostr.bitcoiner.social", "wss://nostr.data.haus", "wss://relay.damus.io", "wss://nos.lol", "wss://offchain.pub", "wss://nostr21.com"]
 # Relays of a new permanent server (NIP-29): the primary relay, then the backup relay.
 server_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]
 # Relays for the inboxes of the private messages between B2 nodes (NIP-17): each node
