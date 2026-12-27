@@ -144,3 +144,36 @@ fn status_before_any_run() {
     assert!(status.contains("not tested yet 0"), "{status}");
     assert!(status.contains("retention: 0 relays"), "{status}");
 }
+
+/// `status` says when a run is in progress, or when a run stopped before its end; a second
+/// run does not start while one is in progress.
+#[test]
+fn status_of_a_run_in_progress() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let (ok, setup) = run(home, &["setup", "--files-only"]);
+    assert!(ok, "{setup}");
+    let state = home.join(".local/state/geo-lists");
+    std::fs::create_dir_all(&state).unwrap();
+    // A live process: this test.
+    std::fs::write(
+        state.join("running.txt"),
+        format!("{} 1800000000\n", std::process::id()),
+    )
+    .unwrap();
+    let (ok, status) = run(home, &["status"]);
+    assert!(ok, "{status}");
+    assert!(
+        status.starts_with("run in progress since 2027-01-15T08:00:00Z"),
+        "{status}"
+    );
+    let (ok, second) = run(home, &["run", "--no-push"]);
+    assert!(!ok, "{second}");
+    assert!(second.contains("a run is in progress since"), "{second}");
+    // A process that is gone (above the largest process id of Linux).
+    std::fs::write(state.join("running.txt"), "4194305 1800000000\n").unwrap();
+    let (_, status) = run(home, &["status"]);
+    if cfg!(target_os = "linux") {
+        assert!(status.contains("stopped before its end"), "{status}");
+    }
+}

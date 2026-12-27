@@ -50,6 +50,7 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E33 | `retention.json` is written at each run. The manifest names it only with `[retention] publish = true`, with every field of a list entry. The node's reading of the published versions accepts this manifest. | Test. Test of the node's reading: `crates/b2-geohash/tests/manifest_retention.rs`. |
 | E34 | A point is read at its age, never before; its value is the point. A point passed over does not lower the value. `retention-state.json` is readable by its account only (mode 600). | Test |
 | E35 | `geo-lists status` and `geo-lists.prom` give the same figures: relays of the union by last verdict, retention times known and 0 by class, witnesses in progress, outcome of the last run. `status` reads the working files only. | Tests |
+| E36 | The witnesses are saved in `retention-state.json` when they are written, then at each point read: a run that stops keeps them. One run at a time: a run does not start while `running.txt` names a live process; `geo-lists status` gives the run in progress, or the run that stopped before its end. | Tests |
 
 ## State file
 
@@ -87,6 +88,7 @@ Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`,
 | `retention-state.json` | The witnesses in progress of each relay of the lists, with their measure keys | A relay gone from every list, and a witness that can no longer change a value, leave at the next run |
 | `published/`, `published-lists/` | The files of the last run | A file no longer published leaves |
 | `geo-lists.prom`, `last-run.txt` | The last state | Written again each run |
+| `running.txt` | The run in progress | Removed at the end of the run |
 | `tor/` | Tor's directory cache | By Tor |
 
 Nothing grows from day to day, except Tor's cache, which Tor limits. A test checks that a

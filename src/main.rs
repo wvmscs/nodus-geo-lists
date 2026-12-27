@@ -100,6 +100,36 @@ struct Upstream {
 const STATE: &str = "state.json";
 /// The outcome of the last run: `ok`, or `failed:` and the error.
 const LAST_RUN: &str = "last-run.txt";
+/// The run in progress: its process id and its start (Unix time). Removed at its end.
+const RUNNING: &str = "running.txt";
+
+/// The run of `running.txt`: (process id, start), and whether its process is alive.
+fn running(state: &Path) -> Option<(u32, i64, bool)> {
+    let text = std::fs::read_to_string(state.join(RUNNING)).ok()?;
+    let mut it = text.split_whitespace();
+    let pid: u32 = it.next()?.parse().ok()?;
+    let start: i64 = it.next()?.parse().ok()?;
+    Some((pid, start, alive(pid)))
+}
+
+/// Whether the process is alive. The service runs on Linux; elsewhere, it is taken as
+/// alive.
+fn alive(pid: u32) -> bool {
+    if cfg!(target_os = "linux") {
+        Path::new(&format!("/proc/{pid}")).exists()
+    } else {
+        true
+    }
+}
+
+/// Removes `running.txt` at the end of the run, whatever the way out.
+struct RunMark(PathBuf);
+
+impl Drop for RunMark {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
 const UPSTREAM: &str = "upstream";
 const PUBLISHED: &str = "published";
 /// SHA-256 of the last files sent.
@@ -394,6 +424,11 @@ async fn measure(
         Arc::new(retention::Relays { tor }),
         Arc::new(retention::SystemClock),
         Arc::new(ctx),
+        |s| {
+            if let Err(e) = s.save(state) {
+                eprintln!("retention: {e:#}");
+            }
+        },
     )
     .await;
     store.save(state)?;
@@ -707,6 +742,22 @@ async fn conditions(config: &Config, settings: &Path) -> Vec<checks::Check> {
 async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     let state = config.state_dir()?;
     std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
+    // One run at a time: the daily run and a run started by hand share the working files.
+    if let Some((pid, start, true)) = running(&state) {
+        if pid != std::process::id() {
+            anyhow::bail!(
+                "a run is in progress since {} (process {pid}); this run is not done",
+                rfc3339(start)
+            );
+        }
+    }
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    std::fs::write(
+        state.join(RUNNING),
+        format!("{} {now}\n", std::process::id()),
+    )
+    .with_context(|| state.join(RUNNING).display().to_string())?;
+    let _mark = RunMark(state.join(RUNNING));
     let mut report = state::State {
         last_success: state::State::previous_success(&state),
         ..state::State::default()
@@ -813,6 +864,14 @@ async fn check_all(config: &Config, settings: &Path) -> Result<bool> {
     Ok(checks::failures(&all).is_none())
 }
 
+/// A Unix time as RFC 3339.
+fn rfc3339(t: i64) -> String {
+    time::OffsetDateTime::from_unix_timestamp(t)
+        .ok()
+        .and_then(|d| d.format(&Rfc3339).ok())
+        .unwrap_or_else(|| t.to_string())
+}
+
 /// The lines of `geo-lists status`.
 fn status_lines(config: &Config) -> Result<Vec<String>> {
     let state = config.state_dir()?;
@@ -822,11 +881,7 @@ fn status_lines(config: &Config) -> Result<Vec<String>> {
             .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
             .and_then(|v| v.trim().parse::<i64>().ok())
     };
-    let date = |t: Option<i64>| {
-        t.and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())
-            .and_then(|d| d.format(&Rfc3339).ok())
-            .unwrap_or_else(|| "never".into())
-    };
+    let date = |t: Option<i64>| t.map(rfc3339).unwrap_or_else(|| "never".into());
     let outcome = read_opt(&state.join(LAST_RUN))?
         .map(|t| t.trim().to_owned())
         .unwrap_or_else(|| "unknown".into());
@@ -837,7 +892,19 @@ fn status_lines(config: &Config) -> Result<Vec<String>> {
         .filter_map(|l| l.strip_prefix("geo_lists_check_ok{check=\""))
         .filter_map(|l| l.strip_suffix("\"} 0"))
         .collect();
-    let mut out = vec![
+    let mut out = Vec::new();
+    match running(&state) {
+        Some((pid, start, true)) => out.push(format!(
+            "run in progress since {} (process {pid})",
+            rfc3339(start)
+        )),
+        Some((_, start, false)) => out.push(format!(
+            "the run started at {} stopped before its end",
+            rfc3339(start)
+        )),
+        None => {}
+    }
+    out.extend([
         format!(
             "last run: {} ({outcome})",
             date(value("geo_lists_last_run_timestamp_seconds"))
@@ -857,7 +924,7 @@ fn status_lines(config: &Config) -> Result<Vec<String>> {
         } else {
             format!("checks failed at the last run: {}", failed.join(", "))
         },
-    ];
+    ]);
     out.extend(status::Summary::read(&state)?.lines());
     Ok(out)
 }

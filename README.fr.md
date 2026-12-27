@@ -60,7 +60,8 @@ seulement quand ses derniers témoins ont `rotation_days` jours.
 
 - La clé de mesure est neuve à chaque scan d'un relais. Elle signe les témoins
   `ephemeral` et `1059`, et répond à AUTH (NIP-42). Ce n'est pas la clé des listes. Elle
-  est gardée dans `retention-state.json` pour relire ses témoins.
+  est gardée dans `retention-state.json` pour relire ses témoins. Ce fichier est écrit dès
+  l'écriture des témoins, puis à chaque point lu : un passage arrêté garde ses témoins.
 - La clé d'un groupe de mesure est dérivée de la clé des listes (HKDF-SHA256, `info` =
   `geo-lists nip29 measure` suivi de l'adresse du relais). Elle n'est jamais écrite. Sans
   la clé des listes, `nip29` n'est pas mesuré.
@@ -101,7 +102,7 @@ release de B2 dont `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)
 | `geo-lists check` | Fait les contrôles d'un passage et affiche une ligne par contrôle (`ok` ou `missing`, avec quoi corriger). Ne publie rien. Code de sortie 1 si l'un échoue. |
 | `geo-lists serve` | Un passage chaque jour à `[schedule] daily_at_utc` (service utilisateur `geo-lists`). |
 | `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`, et n'écrit aucun témoin de durée de garde. |
-| `geo-lists status` | L'état en quelques lignes : dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail. |
+| `geo-lists status` | L'état en quelques lignes : passage en cours, ou passage arrêté avant sa fin, dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail. |
 | `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
 | `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
 | `geo-lists --version` | La version et le commit des sources. |
@@ -139,7 +140,8 @@ durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers en
 et `retention.json`),
 `published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
 `geo-lists.prom` (état du dernier passage), `last-run.txt` (résultat du dernier
-passage : `ok`, ou `failed:` et l'erreur), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
+passage : `ok`, ou `failed:` et l'erreur), `running.txt` (passage en cours, retiré à sa
+fin ; un deuxième passage ne démarre pas tant que le processus du premier vit), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
 listes changent.
 
 ### Métriques

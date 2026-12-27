@@ -809,6 +809,10 @@ fn reading_key(w: &Witness, url: &str, ctx: &Measure) -> Option<SigningKey> {
     }
 }
 
+/// What `measure_relay` gives after each change of its state: the witnesses written, then
+/// each point read. The caller saves it, so a run that stops loses nothing.
+pub type Progress<'a> = &'a (dyn Fn(&RelayState) + Send + Sync);
+
 /// The measure of one relay in this run: the witnesses of this scan, then every point
 /// due until the end of the run.
 pub async fn measure_relay<N: Network, C: Clock>(
@@ -817,6 +821,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
     target: &Target,
     mut state: RelayState,
     ctx: &Measure,
+    progress: Progress<'_>,
 ) -> RelayState {
     let url = target.url.as_str();
     if target.write {
@@ -834,6 +839,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
         // A relay not reached keeps its values, and is tried again at the next run.
         if answered {
             state.last_write = Some(now);
+            progress(&state);
         }
     }
     let mut last_req = i64::MIN / 2;
@@ -890,6 +896,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
         if r.answered || r.refused {
             state.measured_at = Some(now);
         }
+        progress(&state);
     }
     if let Some(asked) = asked_this_run {
         state.auth_read = asked;
@@ -898,29 +905,52 @@ pub async fn measure_relay<N: Network, C: Clock>(
     state
 }
 
-/// The measure of every target, at the same time.
+/// The measure of every target, at the same time. `save` receives the whole store after
+/// each change of a relay: the witnesses are kept from the moment they are written.
 pub async fn run<N: Network, C: Clock>(
     mut store: Store,
     targets: Vec<Target>,
     net: Arc<N>,
     clock: Arc<C>,
     ctx: Arc<Measure>,
+    save: impl Fn(&Store),
 ) -> Store {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, RelayState)>();
     let mut tasks = tokio::task::JoinSet::new();
     for t in targets {
-        let state = store.relays.remove(&t.url).unwrap_or_default();
-        let (net, clock, ctx) = (net.clone(), clock.clone(), ctx.clone());
+        // The store keeps the state of the relay while it is measured: a save at any time
+        // holds every relay.
+        let state = store.relays.get(&t.url).cloned().unwrap_or_default();
+        let (net, clock, ctx, tx) = (net.clone(), clock.clone(), ctx.clone(), tx.clone());
         tasks.spawn(async move {
-            let s = measure_relay(net.as_ref(), clock.as_ref(), &t, state.clone(), &ctx).await;
+            let url = t.url.clone();
+            let progress = move |s: &RelayState| {
+                let _ = tx.send((url.clone(), s.clone()));
+            };
+            let s = measure_relay(net.as_ref(), clock.as_ref(), &t, state, &ctx, &progress).await;
             (t.url, s)
         });
     }
-    while let Some(done) = tasks.join_next().await {
-        match done {
-            Ok((url, s)) => {
-                store.relays.insert(url, s);
+    drop(tx);
+    // A relay whose measure ended: a change sent before its end is older than its result.
+    let mut ended = BTreeSet::new();
+    loop {
+        tokio::select! {
+            Some((url, s)) = rx.recv() => {
+                if !ended.contains(&url) {
+                    store.relays.insert(url, s);
+                    save(&store);
+                }
             }
-            Err(e) => eprintln!("retention: a measure stopped: {e}"),
+            done = tasks.join_next() => match done {
+                None => break,
+                Some(Ok((url, s))) => {
+                    store.relays.insert(url.clone(), s);
+                    ended.insert(url);
+                    save(&store);
+                }
+                Some(Err(e)) => eprintln!("retention: a measure stopped: {e}"),
+            },
         }
     }
     store
@@ -1220,7 +1250,7 @@ mod tests {
             lists_key,
             deadline: clock.now() + RUN_LIMIT,
         };
-        measure_relay(r, clock.as_ref(), t, state, &ctx).await
+        measure_relay(r, clock.as_ref(), t, state, &ctx, &|_| {}).await
     }
 
     /// Runs one a day from `START` (the first one writes), `days` runs in all.
@@ -1253,6 +1283,56 @@ mod tests {
         let (s, _) = days(how, &[Class::Ephemeral], 1, None).await;
         assert_eq!(s.keep(Class::Ephemeral), Some(240));
         assert!(s.witnesses.iter().all(|w| w.done));
+    }
+
+    /// A run saves the store from the write of the witnesses, then at each point read: a
+    /// run that stops before its end keeps its witnesses. The last save is the result.
+    #[tokio::test]
+    async fn the_store_is_saved_from_the_write() {
+        let how = Behaviour {
+            keep: [(KIND_WITNESS, 300)].into(),
+            ..Behaviour::default()
+        };
+        let (r, clock) = relay(how);
+        clock.0.store(START + WRITE_DELAY, Ordering::SeqCst);
+        let ctx = Measure {
+            lists_key: None,
+            deadline: clock.now() + RUN_LIMIT,
+        };
+        let other = RelayState {
+            last_write: Some(1),
+            ..RelayState::default()
+        };
+        let mut store = Store::default();
+        store
+            .relays
+            .insert("wss://other.example".into(), other.clone());
+        let saves = Mutex::new(Vec::<Store>::new());
+        let end = run(
+            store,
+            vec![target(&[Class::Ephemeral], true)],
+            Arc::new(r),
+            clock,
+            Arc::new(ctx),
+            |s| saves.lock().unwrap().push(s.clone()),
+        )
+        .await;
+        let saves = saves.into_inner().unwrap();
+        assert!(saves.len() >= 3, "{}", saves.len());
+        // The first save: the witness is written, no point is read yet.
+        let first = &saves[0].relays["wss://relay.example"];
+        assert_eq!(first.witnesses.len(), 1);
+        assert!(!first.witnesses[0].done);
+        assert!(first.last_write.is_some());
+        // Every save holds every relay.
+        assert!(saves
+            .iter()
+            .all(|s| s.relays["wss://other.example"] == other));
+        assert_eq!(saves.last(), Some(&end));
+        assert_eq!(
+            end.relays["wss://relay.example"].keep(Class::Ephemeral),
+            Some(240)
+        );
     }
 
     /// Criterion 2: `OK true` without storing gives 0.
