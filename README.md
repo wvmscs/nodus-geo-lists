@@ -92,13 +92,16 @@ and A6 accepts it, a relay of the recommended lists only when its last witnesses
   | `ephemeral` | 30 s, 1, 2, 4, 8, 15, 30, 60 min | 1 d, 7 d |
   | `1059`, `nip29` | 1 h | 1, 2, 4, 7, 14, 30, 60 d |
 
-  A point of 1 day or more is read up to 1 hour early. A point missed (relay not reached,
-  no answer) is passed over. Two requests to the same relay are 30 s apart at least. The
-  measure ends 65 minutes after its start at most.
-- Retention time of a witness: the largest age at which the relay gave it back, at most
-  the point. Absent at the first point: 0. A refused witness, or a reading refused after
-  AUTH: no value. The published value of a class is that of the newest finished witness; a
-  newer witness replaces it as soon as it proves more.
+  A point is read at its age, never before; the measure waits for it within the run. A
+  point missed (relay not reached, no answer) is passed over, and the value does not
+  change. Two requests to the same relay are 30 s apart at least. The measure ends 65
+  minutes after its start at most. The witnesses `nip29` have their own key for AUTH: they
+  have their own request.
+- Retention time of a witness: the last point at which the relay gave it back. Absent at
+  the first point: 0. A refused witness, or a reading refused after AUTH: no value. The
+  published value of a class is that of the newest finished witness (absent at a point,
+  or its last point read); a newer witness replaces it as soon as it proves more. A
+  witness whose last point was passed over can only raise the value.
 
 `retention.json` (relays in address order; a relay without a point read, or a class
 without a value, is absent; the same bytes while nothing changed):

@@ -46,9 +46,10 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E28 | A relay that asks for AUTH to read gives `auth_read` = true and a value; a reading refused after AUTH gives no value. | Test |
 | E29 | A relay that keeps kind 1059 for 3 days gives `keep.1059` = 172800 after the point of 4 days. | Test |
 | E30 | The measurement group is created once, signed by the key derived from the key of the lists, which is never written. | Test |
-| E31 | 2 witnesses and 20 requests at most a week per relay, 30 s apart at least. | Test |
+| E31 | 2 witnesses and 20 requests at most a week per relay, 30 s apart at least. One request per key that answers AUTH: the witnesses `nip29` have their own. | Test |
 | E32 | Two runs without change write the same `retention.json`. | Test |
-| E33 | `retention.json` is written at each run. The manifest names it only with `[retention] publish = true`, with every field of a list entry. The node's reading of the published versions accepts this manifest. | Test. The node's reading (`b2-geohash`, function `verify`) skips an entry of another platform. |
+| E33 | `retention.json` is written at each run. The manifest names it only with `[retention] publish = true`, with every field of a list entry. The node's reading of the published versions accepts this manifest. | Test. Test of the node's reading: `crates/b2-geohash/tests/manifest_retention.rs`. |
+| E34 | A point is read at its age, never before; its value is the point. A point passed over does not lower the value. `retention-state.json` is readable by its account only (mode 600). | Test |
 
 ## State file
 

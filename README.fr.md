@@ -75,13 +75,16 @@ seulement quand ses derniers témoins ont `rotation_days` jours.
   | `ephemeral` | 30 s, 1, 2, 4, 8, 15, 30, 60 min | 1 j, 7 j |
   | `1059`, `nip29` | 1 h | 1, 2, 4, 7, 14, 30, 60 j |
 
-  Un point de 1 jour ou plus est lu jusqu'à 1 heure en avance. Un point manqué (relais
-  injoignable, pas de réponse) est sauté. Deux demandes au même relais sont espacées de
-  30 s au moins. La mesure finit au plus 65 minutes après son début.
-- Durée de garde d'un témoin : le plus grand âge auquel le relais l'a rendu, au plus le
-  point. Absent au premier point : 0. Témoin refusé, ou lecture refusée après AUTH : pas
-  de valeur. La valeur publiée d'une classe est celle du témoin fini le plus récent ; un
-  témoin plus récent la remplace dès qu'il prouve plus.
+  Un point est lu à son âge, jamais avant ; la mesure l'attend pendant le passage. Un
+  point manqué (relais injoignable, pas de réponse) est sauté, et la valeur ne change pas.
+  Deux demandes au même relais sont espacées de 30 s au moins. La mesure finit au plus 65
+  minutes après son début. Les témoins `nip29` ont leur propre clé pour AUTH : ils ont
+  leur propre demande.
+- Durée de garde d'un témoin : le dernier point auquel le relais l'a rendu. Absent au
+  premier point : 0. Témoin refusé, ou lecture refusée après AUTH : pas de valeur. La
+  valeur publiée d'une classe est celle du témoin fini le plus récent (absent à un point,
+  ou dernier point lu) ; un témoin plus récent la remplace dès qu'il prouve plus. Un
+  témoin dont le dernier point a été sauté peut seulement augmenter la valeur.
 
 `retention.json` (relais dans l'ordre des adresses ; un relais sans point lu, ou une
 classe sans valeur, est absent ; les mêmes octets tant que rien ne change) : format dans

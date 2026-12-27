@@ -83,9 +83,9 @@ pub const KEPT_POINTS: [i64; 8] = [
     30 * DAY,
     60 * DAY,
 ];
-/// A point of a later run (one day or more) is read up to this long before its age: the
-/// runs start at a fixed time, and the scan writes a few minutes after the start.
-pub const EARLY: i64 = HOUR;
+/// A relay of the recommended lists only gets new witnesses when its last ones are
+/// `rotation_days` days old, less this margin: the runs start at a fixed time.
+pub const MARGIN: i64 = HOUR;
 /// Time a run gives to the measure, from its start.
 pub const RUN_LIMIT: i64 = 65 * MINUTE;
 /// Smallest time between two requests (REQ) to the same relay.
@@ -168,6 +168,10 @@ pub struct Witness {
     /// Refused: the relay refused the witness, or its reading after AUTH. No value.
     #[serde(default)]
     pub refused: bool,
+    /// Its last point was passed over (relay not reached): it follows no more point, but
+    /// counts as a witness in progress (its value can only raise the published value).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub last_skipped: bool,
 }
 
 impl Witness {
@@ -185,7 +189,13 @@ impl Witness {
             value: None,
             done: true,
             refused: true,
+            last_skipped: false,
         }
+    }
+
+    /// Finished: absent at a point, its last point read, or refused.
+    pub fn finished(&self) -> bool {
+        self.done && !self.last_skipped
     }
 
     /// The time from which its next point may be read.
@@ -194,7 +204,7 @@ impl Witness {
             return None;
         }
         let p = *self.class.points().get(self.next)?;
-        Some(self.created_at + p - early(p))
+        Some(self.created_at + p)
     }
 
     /// The point to read at `now`: the last one that is due (points missed in between
@@ -206,15 +216,15 @@ impl Witness {
         let points = self.class.points();
         (self.next..points.len())
             .rev()
-            .find(|&i| self.created_at + points[i] - early(points[i]) <= now)
+            .find(|&i| self.created_at + points[i] <= now)
     }
 
-    /// Notes the reading of point `i` at `now`.
-    pub fn record(&mut self, i: usize, returned: bool, now: i64) {
+    /// Notes the reading of point `i`, made at its age or later.
+    pub fn record(&mut self, i: usize, returned: bool) {
         let points = self.class.points();
         if returned {
-            let age = (now - self.created_at).max(0);
-            self.value = Some(points[i].min(age) as u64);
+            // Read at an age of the point or more: the value is the point.
+            self.value = Some(points[i] as u64);
             self.next = i + 1;
             self.done = self.next >= points.len();
         } else {
@@ -232,6 +242,7 @@ impl Witness {
     pub fn skip(&mut self, i: usize) {
         self.next = i + 1;
         self.done = self.next >= self.class.points().len();
+        self.last_skipped = self.done;
     }
 
     /// The reading was refused after AUTH: no value.
@@ -254,15 +265,6 @@ impl Witness {
             f.tags.insert('h', vec![g.clone()]);
         }
         f
-    }
-}
-
-/// Points of later runs may be read a little early.
-fn early(point: i64) -> i64 {
-    if point >= DAY {
-        EARLY
-    } else {
-        0
     }
 }
 
@@ -291,11 +293,13 @@ impl RelayState {
     /// value proven.
     pub fn keep(&self, class: Class) -> Option<u64> {
         let of_class = || self.witnesses.iter().filter(move |w| w.class == class);
-        let finished = of_class().filter(|w| w.done).max_by_key(|w| w.created_at);
+        let finished = of_class()
+            .filter(|w| w.finished())
+            .max_by_key(|w| w.created_at);
         let base = finished.and_then(|w| if w.refused { None } else { w.value });
         let since = finished.map_or(i64::MIN, |w| w.created_at);
         let newer = of_class()
-            .filter(|w| !w.done && w.created_at > since)
+            .filter(|w| !w.finished() && w.created_at > since)
             .filter_map(|w| w.value)
             .max();
         match (base, newer) {
@@ -310,20 +314,20 @@ impl RelayState {
         let newest: BTreeMap<Class, i64> =
             self.witnesses
                 .iter()
-                .filter(|w| w.done)
+                .filter(|w| w.finished())
                 .fold(BTreeMap::new(), |mut m, w| {
                     let e = m.entry(w.class).or_insert(w.created_at);
                     *e = (*e).max(w.created_at);
                     m
                 });
         self.witnesses.retain(|w| match newest.get(&w.class) {
-            Some(&t) => w.created_at > t || (w.done && w.created_at == t),
+            Some(&t) => w.created_at > t || (w.finished() && w.created_at == t),
             None => true,
         });
         // Two finished witnesses of the same second: one is enough.
         let mut seen = BTreeSet::new();
         self.witnesses
-            .retain(|w| !w.done || seen.insert((w.class, w.created_at)));
+            .retain(|w| !w.finished() || seen.insert((w.class, w.created_at)));
     }
 }
 
@@ -349,7 +353,20 @@ impl Store {
         let tmp = path.with_extension("tmp");
         let mut text = serde_json::to_string_pretty(self)?;
         text.push('\n');
-        std::fs::write(&tmp, text).with_context(|| tmp.display().to_string())?;
+        // The measure keys are in it: readable by this account only.
+        {
+            use std::io::Write as _;
+            use std::os::unix::fs::OpenOptionsExt as _;
+            let _ = std::fs::remove_file(&tmp);
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)
+                .with_context(|| tmp.display().to_string())?;
+            f.write_all(text.as_bytes())
+                .with_context(|| tmp.display().to_string())?;
+        }
         std::fs::rename(&tmp, &path).with_context(|| path.display().to_string())?;
         Ok(())
     }
@@ -397,7 +414,7 @@ impl Plan<'_> {
             all.entry(url.clone()).or_default().extend(classes);
         }
         store.relays.retain(|url, _| all.contains_key(url));
-        let period = i64::from(self.rotation_days) * DAY - EARLY;
+        let period = i64::from(self.rotation_days) * DAY - MARGIN;
         all.into_iter()
             .filter_map(|(url, classes)| {
                 let state = store.relays.get(&url);
@@ -680,6 +697,7 @@ async fn write_class<N: Network>(
         value: None,
         done: false,
         refused: false,
+        last_skipped: false,
     };
     let secret = Some(hex_encode(&key.to_bytes()));
     match class {
@@ -866,7 +884,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
             } else if r.refused || !r.answered {
                 w.skip(p);
             } else {
-                w.record(p, r.found.contains(&w.id), now);
+                w.record(p, r.found.contains(&w.id));
             }
         }
         if r.answered || r.refused {
@@ -1167,6 +1185,8 @@ mod tests {
     }
 
     const START: i64 = 1_800_000_000;
+    /// Time from the start of a run to the witnesses (the scan of A6 before).
+    const WRITE_DELAY: i64 = 5 * MINUTE;
 
     fn relay(how: Behaviour) -> (Arc<FakeRelay>, Arc<FakeClock>) {
         let clock = Arc::new(FakeClock(AtomicI64::new(START)));
@@ -1213,7 +1233,10 @@ mod tests {
         let (r, clock) = relay(how);
         let mut state = RelayState::default();
         for d in 0..days {
-            clock.0.store(START + d * DAY, Ordering::SeqCst);
+            // The scan writes a few minutes after the start of the run.
+            let start = START + d * DAY;
+            let at = if d == 0 { start + WRITE_DELAY } else { start };
+            clock.0.store(at, Ordering::SeqCst);
             let t = target(classes, d == 0);
             state = one_run(&r, &clock, &t, state, lists_key.clone()).await;
         }
@@ -1448,12 +1471,63 @@ mod tests {
         w.skip(0);
         // Three days later: the point of 1 day is passed over, not the one of 7 days.
         assert_eq!(w.point_at(START + 3 * DAY), Some(8));
-        assert_eq!(w.point_at(START + 7 * DAY - EARLY), Some(9));
-        w.record(8, true, START + 3 * DAY);
+        assert_eq!(w.point_at(START + 7 * DAY - 1), Some(8));
+        assert_eq!(w.point_at(START + 7 * DAY), Some(9));
+        w.record(8, true);
         assert_eq!(w.value, Some(DAY as u64));
-        w.record(9, false, START + 7 * DAY);
+        w.record(9, false);
         assert!(w.done);
         assert_eq!(w.value, Some(DAY as u64));
+    }
+
+    /// A last point passed over does not lower the value: the witness counts as one in
+    /// progress.
+    #[test]
+    fn last_point_skipped_keeps_the_value() {
+        let finished = Witness {
+            value: Some(60 * DAY as u64),
+            refused: false,
+            ..Witness::refused(Class::GiftWrap, START)
+        };
+        let mut newer = Witness {
+            kind: KIND_GIFT_WRAP,
+            value: Some(30 * DAY as u64),
+            next: 7,
+            done: false,
+            refused: false,
+            ..Witness::refused(Class::GiftWrap, START + 7 * DAY)
+        };
+        newer.skip(7);
+        assert!(newer.done && !newer.finished());
+        let mut s = RelayState {
+            witnesses: vec![finished, newer.clone()],
+            ..RelayState::default()
+        };
+        assert_eq!(s.keep(Class::GiftWrap), Some(60 * DAY as u64));
+        s.prune();
+        assert_eq!(s.witnesses.len(), 2);
+        // Every point passed over: the class keeps its value.
+        let mut all = newer;
+        all.value = None;
+        s.witnesses[1] = all;
+        assert_eq!(s.keep(Class::GiftWrap), Some(60 * DAY as u64));
+        // Alone, it gives the value it proved.
+        s.witnesses.remove(0);
+        s.witnesses[0].value = Some(DAY as u64);
+        assert_eq!(s.keep(Class::GiftWrap), Some(DAY as u64));
+    }
+
+    /// The state file is readable by this account only (it holds the measure keys).
+    #[test]
+    fn state_file_mode() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let d = tempfile::tempdir().unwrap();
+        Store::default().save(d.path()).unwrap();
+        let mode = std::fs::metadata(d.path().join(STATE))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600);
     }
 
     /// Criterion 7: two runs without change write the same file.

@@ -46,9 +46,10 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E28 | Un relais qui demande AUTH pour lire donne `auth_read` = true et une valeur ; une lecture refusée après AUTH ne donne pas de valeur. | Test |
 | E29 | Un relais qui garde le kind 1059 pendant 3 jours donne `keep.1059` = 172800 après le point de 4 jours. | Test |
 | E30 | Le groupe de mesure est créé une fois, signé par la clé dérivée de la clé des listes, qui n'est jamais écrite. | Test |
-| E31 | 2 témoins et 20 demandes au plus par relais et par semaine, espacées de 30 s au moins. | Test |
+| E31 | 2 témoins et 20 demandes au plus par relais et par semaine, espacées de 30 s au moins. Une demande par clé qui répond à AUTH : les témoins `nip29` ont la leur. | Test |
 | E32 | Deux passages sans changement écrivent le même `retention.json`. | Test |
-| E33 | `retention.json` est écrit à chaque passage. Le manifeste le nomme seulement avec `[retention] publish = true`, avec tous les champs d'une entrée de liste. La lecture des versions publiées du nœud accepte ce manifeste. | Test. La lecture du nœud (`b2-geohash`, fonction `verify`) saute une entrée d'une autre plateforme. |
+| E33 | `retention.json` est écrit à chaque passage. Le manifeste le nomme seulement avec `[retention] publish = true`, avec tous les champs d'une entrée de liste. La lecture des versions publiées du nœud accepte ce manifeste. | Test. Test de la lecture du nœud : `crates/b2-geohash/tests/manifest_retention.rs`. |
+| E34 | Un point est lu à son âge, jamais avant ; sa valeur est le point. Un point sauté ne baisse pas la valeur. `retention-state.json` n'est lisible que par son compte (mode 600). | Test |
 
 ## Fichier d'état
 
