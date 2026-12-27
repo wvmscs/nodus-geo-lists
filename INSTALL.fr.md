@@ -75,6 +75,7 @@ Ce qui change avec la version 0.6.1 :
 | Le programme et le manuel | Remplacés. Nouvelle commande `geo-lists status`. | Étape 2 |
 | `geo-lists.prom` | Nouvelles métriques : résultat du dernier passage, relais par verdict, durées de garde. | Aucune |
 | Fichiers de travail | Nouveau : `last-run.txt`. | Aucune |
+| Agent de la supervision | Envoie les nouvelles métriques à partir de sa version 0.3.0. Un agent plus ancien les jette. | Mettre l'agent en 0.3.0 |
 
 Ce qui change avec la version 0.6.0 :
 
