@@ -5,9 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # geo-lists: requirements and their checks
 
-Each requirement has a check. « Test » means `cargo test` in `tools/geo-lists`. The build
-script runs these tests before each package, and the full test suite of the repository
-runs them too. « Start » means the checks that the program does before each run, and that
+Each requirement has a check. « Test » means `cargo test` in this repository. The build
+script runs these tests before each package. « Start » means the checks that the program does before each run, and that
 `geo-lists check` prints.
 
 French version: [SPEC.fr.md](SPEC.fr.md).

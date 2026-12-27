@@ -1132,7 +1132,7 @@ mod tests {
         let state = d.path().join("state");
         let upstream = state.join(UPSTREAM);
         std::fs::create_dir_all(&upstream).unwrap();
-        let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/b2-geohash/lists");
+        let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
         for f in ["ios.csv", "android.csv"] {
             std::fs::copy(built_in.join(f), upstream.join(f)).unwrap();
         }

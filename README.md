@@ -7,8 +7,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Keeps up to date the geohash relay lists that B2 nodes read from the public repository
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (directory `geohash/`),
-beyond the copies built into `b2` (`crates/b2-geohash/lists/`, refreshed from them before
-each release by `scripts/mk_install/geo-lists-refresh.sh`). One static program with Tor
+beyond the copies built into `b2` (`crates/b2-geohash/lists/` of wvmscs/nodus-retis, refreshed from them before
+each release by `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`). One static program with Tor
 inside (Arti), delivered as a Debian package and a `.tar.gz`, run once a day on a
 server dedicated to it. Nodes test nothing: they receive lists already sorted.
 
@@ -119,7 +119,7 @@ without a value, is absent; the same bytes while nothing changed):
 
 `keep` gives seconds; 0: the relay does not keep. `auth_read`: the relay asked for AUTH to
 read. The file is written at each run, in `<state>/published/`. Set `[retention] publish`
-to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh`
+to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`
 accepts the entry.
 
 ## Program
@@ -252,6 +252,8 @@ lists against the apps' code (`tests/upstream/apps.toml`), the apps' rules, the 
 by each run, the removal of refused relays, an unchanged manifest, the GitHub commit
 against a fake server, the signed files and `geohash.json`, the state file, the checks of
 the key and the clock, no direct connection built into the program, the files and services of `setup`, an update of an older account,
-and the secret that no command prints. The signed files of `tests/signed/` are also read by
-the tests of `crates/b2-lists`, with the nodes' own checks. After a change of their format:
-`GEO_LISTS_WRITE_FIXTURES=1 cargo test`.
+and the secret that no command prints. The tests of `crates/b2-lists` in
+wvmscs/nodus-retis read a copy of the signed files of `tests/signed/`, with the nodes' own
+checks. After a change of their format: `GEO_LISTS_WRITE_FIXTURES=1 cargo test`, then copy
+`tests/signed/` there. `tests/data/` holds copies of the lists built into B2. The man pages
+need `nodus-man` (a crate of wvmscs/nodus-retis) in the `PATH`. Publication: [PUBLISHING.md](PUBLISHING.md).

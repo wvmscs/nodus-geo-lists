@@ -3,7 +3,7 @@
 #
 # The version of Rust that builds the geo-lists packages. Reason:
 # docs/decisions/2026-12-14-geo-lists-pinned-toolchain.md. rustup reads this file in
-# tools/geo-lists and installs this version when it is missing
+# this repository and installs this version when it is missing
 # (https://rust-lang.github.io/rustup/overrides.html#the-toolchain-file).
 
 [toolchain]

@@ -7,7 +7,7 @@
 # .tar.gz (any Linux with systemd), with SHA256SUMS. Nothing is installed as root: the
 # .deb is extracted in the user's ~/.local (dpkg-deb -x), and `geo-lists setup` starts it
 # as a systemd --user service. `apt install` of the .deb is refused (preinst).
-# Usage: bash tools/geo-lists/package/build.sh [<output directory>]
+# Usage: bash package/build.sh [<output directory>]
 # Default output: ~/b2-releases/geo-lists/<version>/
 set -euo pipefail
 
@@ -15,7 +15,8 @@ set -euo pipefail
 # the same packages. Change a version here, on purpose, after a build with it.
 ZIG_VERSION="0.13.0"
 ZIGBUILD_VERSION="0.24.0"
-# The version of Rust is in tools/geo-lists/rust-toolchain.toml (rustup reads it).
+# The version of Rust is in rust-toolchain.toml (rustup reads it).
+# The manual pages need `nodus-man` (from the B2 sources, wvmscs/nodus-retis) in the PATH.
 
 if [ "$(id -u)" = 0 ]; then
     echo "build.sh: not as root. Run it in a normal account." >&2
@@ -24,7 +25,6 @@ fi
 
 here="$(cd "$(dirname "$0")" && pwd)"
 tool="$(cd "$here/.." && pwd)"
-repo="$(cd "$tool/../.." && pwd)"
 version="$(sed -n 's/^version = "\(.*\)"/\1/p' "$tool/Cargo.toml" | head -1)"
 out="${1:-$HOME/b2-releases/geo-lists/$version}"
 mkdir -p "$out"
@@ -53,13 +53,16 @@ fi
 # The tests first: no package from a program that fails its own tests.
 cargo test --locked
 
-# The manual pages (English and French), from docs/man, by nodus-man of this repository.
+# The manual pages (English and French), from docs/man, by nodus-man.
+if ! command -v nodus-man >/dev/null; then
+    echo "build.sh: nodus-man needed in the PATH (crate nodus-man of wvmscs/nodus-retis)." >&2
+    exit 1
+fi
 man="$(mktemp -d)"
-cargo run --quiet --locked --manifest-path "$repo/Cargo.toml" -p nodus-man -- \
-    --src "$tool/docs/man" --out "$man" --version "$version"
+nodus-man --src "$tool/docs/man" --out "$man" --version "$version"
 
 # The commit of the sources, shown by the program in its state file (build_info).
-GEO_LISTS_COMMIT="$(git -C "$repo" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+GEO_LISTS_COMMIT="$(git -C "$tool" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
 export GEO_LISTS_COMMIT
 
 rm -f "$out"/geo-lists[-_]* "$out/SHA256SUMS"

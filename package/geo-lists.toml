@@ -60,7 +60,8 @@
 # Each run also measures how long the relays it checks keep an event of each class
 # (ephemeral kinds, kind 1059, NIP-29 groups) and writes retention.json with the lists.
 # true: the manifest names retention.json, and the file is sent with the lists. Set it to
-# true only after a B2 release whose scripts/mk_install/geo-lists-refresh.sh accepts it.
+# true only after a B2 release whose scripts/mk_install/geo-lists-refresh.sh (in
+# wvmscs/nodus-retis) accepts it.
 #publish = false
 
 [recommended]

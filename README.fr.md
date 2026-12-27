@@ -7,8 +7,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 Tient à jour les listes de relais geohash que les nœuds B2 lisent dans le dépôt public
 [wvmscs/nodusretis-org](https://github.com/wvmscs/nodusretis-org) (dossier `geohash/`), à
-côté des copies intégrées à `b2` (`crates/b2-geohash/lists/`, reprises de ces listes avant
-chaque release par `scripts/mk_install/geo-lists-refresh.sh`). Un seul programme, avec Tor à
+côté des copies intégrées à `b2` (`crates/b2-geohash/lists/` de wvmscs/nodus-retis, reprises de ces listes avant
+chaque release par `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`). Un seul programme, avec Tor à
 l'intérieur, livré en paquet Debian et en `.tar.gz`, lancé une fois par jour sur le serveur
 du propriétaire, dans un compte ordinaire (service `systemd --user`, rien installé ni lancé en root). Les nœuds ne testent rien : ils reçoivent des listes déjà triées.
 
@@ -91,7 +91,7 @@ classe sans valeur, est absent ; les mêmes octets tant que rien ne change) : fo
 [README.md](README.md). `keep` donne des secondes ; 0 : le relais ne garde pas.
 `auth_read` : le relais a demandé AUTH pour lire. Le fichier est écrit à chaque passage,
 dans `<state>/published/`. Mettre `[retention] publish` à vrai seulement après une
-release de B2 dont `scripts/mk_install/geo-lists-refresh.sh` accepte l'entrée.
+release de B2 dont `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)` accepte l'entrée.
 
 ## Programme
 
@@ -205,6 +205,9 @@ applis comparées au code des applis (`tests/upstream/apps.toml`), règles des a
 testée, retrait des refusés, manifeste inchangé, commit GitHub contre un faux serveur,
 fichiers signés et `geohash.json`, fichier d'état, contrôles de la clé et de l'horloge, aucune connexion directe dans le programme,
 fichiers et services de `setup`, mise à jour d'un compte plus ancien, et le secret
-qu'aucune commande n'affiche. Les fichiers signés de `tests/signed/` sont aussi lus par les
-tests de `crates/b2-lists`, avec les contrôles des nœuds. Après un changement de leur
-format : `GEO_LISTS_WRITE_FIXTURES=1 cargo test`.
+qu'aucune commande n'affiche. Les tests de `crates/b2-lists` de
+wvmscs/nodus-retis lisent une copie des fichiers signés de `tests/signed/`, avec les
+contrôles des nœuds. Après un changement de leur format : `GEO_LISTS_WRITE_FIXTURES=1 cargo
+test`, puis copier `tests/signed/` là-bas. `tests/data/` garde des copies des listes
+intégrées à B2. Les pages de manuel demandent `nodus-man` (une crate de wvmscs/nodus-retis)
+dans le `PATH`. Publication : [PUBLISHING.fr.md](PUBLISHING.fr.md).

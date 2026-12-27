@@ -5,9 +5,8 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 # geo-lists : exigences et leurs contrôles
 
-Chaque exigence a un contrôle. « Test » veut dire `cargo test` dans `tools/geo-lists`. Le
-script de fabrication lance ces tests avant chaque paquet, et la suite complète du dépôt
-les lance aussi. « Démarrage » veut dire les contrôles que le programme fait avant chaque
+Chaque exigence a un contrôle. « Test » veut dire `cargo test` dans ce dépôt. Le
+script de fabrication lance ces tests avant chaque paquet. « Démarrage » veut dire les contrôles que le programme fait avant chaque
 passage, et qu'affiche `geo-lists check`.
 
 Version de référence en anglais : [SPEC.md](SPEC.md).
