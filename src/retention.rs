@@ -936,6 +936,8 @@ pub async fn run<N: Network, C: Clock>(
     let mut ended = BTreeSet::new();
     loop {
         tokio::select! {
+            // The changes first: those of a relay are all sent before its measure ends.
+            biased;
             Some((url, s)) = rx.recv() => {
                 if !ended.contains(&url) {
                     store.relays.insert(url, s);

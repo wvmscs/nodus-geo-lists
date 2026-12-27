@@ -50,7 +50,7 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E33 | `retention.json` est écrit à chaque passage. Le manifeste le nomme seulement avec `[retention] publish = true`, avec tous les champs d'une entrée de liste. La lecture des versions publiées du nœud accepte ce manifeste. | Test. Test de la lecture du nœud : `crates/b2-geohash/tests/manifest_retention.rs`. |
 | E34 | Un point est lu à son âge, jamais avant ; sa valeur est le point. Un point sauté ne baisse pas la valeur. `retention-state.json` n'est lisible que par son compte (mode 600). | Test |
 | E35 | `geo-lists status` et `geo-lists.prom` donnent les mêmes chiffres : relais de l'union par dernier verdict, durées de garde connues et nulles par classe, témoins en cours, résultat du dernier passage. `status` lit seulement les fichiers de travail. | Tests |
-| E36 | Les témoins sont enregistrés dans `retention-state.json` dès leur écriture, puis à chaque point lu : un passage arrêté les garde. Un passage à la fois : un passage ne démarre pas tant que `running.txt` nomme un processus vivant ; `geo-lists status` donne le passage en cours, ou le passage arrêté avant sa fin. | Tests |
+| E36 | Les témoins sont enregistrés dans `retention-state.json` dès leur écriture, puis à chaque point lu : un passage arrêté les garde. Un passage à la fois : un passage tient un verrou sur `running.txt`, que le noyau libère à la fin de son processus, et un passage ne démarre pas tant que le verrou est tenu ; `geo-lists status` donne le passage en cours, ou le passage arrêté avant sa fin. | Tests |
 
 ## Fichier d'état
 
@@ -72,7 +72,7 @@ Alertes : `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`,
 | `retention-state.json` | Les témoins en cours de chaque relais des listes, avec leurs clés de mesure | Un relais sorti de toutes les listes, et un témoin qui ne peut plus changer une valeur, partent au passage suivant |
 | `published/`, `published-lists/` | Les fichiers du dernier passage | Un fichier qui n'est plus publié part |
 | `geo-lists.prom`, `last-run.txt` | Le dernier état | Réécrits à chaque passage |
-| `running.txt` | Le passage en cours | Retiré à la fin du passage |
+| `running.txt` | Le passage en cours | Vidé à la fin du passage |
 | `tor/` | Le cache de l'annuaire de Tor | Par Tor |
 
 Rien ne grandit d'un jour à l'autre, sauf le cache de Tor, que Tor borne. Un test vérifie

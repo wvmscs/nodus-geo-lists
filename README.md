@@ -171,7 +171,7 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
 | `geo-lists.prom` | The state of the last run (Metrics). | Each run. |
 | `last-run.txt` | The outcome of the last run: `ok`, or `failed:` and the error. | Each run. |
-| `running.txt` | The run in progress: its process and its start. A second run does not start while it is there and its process is alive. | Removed at the end of the run. |
+| `running.txt` | The run in progress: its process and its start. The run holds a lock on it, which the kernel releases when the process ends. A second run does not start while the lock is held. | Emptied at the end of the run. |
 | `tor/` | The state of the Tor client inside the program. | By Tor. |
 
 The publication repository receives one commit on the days the lists change.

@@ -140,8 +140,9 @@ durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers en
 et `retention.json`),
 `published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
 `geo-lists.prom` (état du dernier passage), `last-run.txt` (résultat du dernier
-passage : `ok`, ou `failed:` et l'erreur), `running.txt` (passage en cours, retiré à sa
-fin ; un deuxième passage ne démarre pas tant que le processus du premier vit), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
+passage : `ok`, ou `failed:` et l'erreur), `running.txt` (passage en cours, vidé à sa
+fin ; le passage tient un verrou sur ce fichier, que le noyau libère à la fin du
+processus ; un deuxième passage ne démarre pas tant que le verrou est tenu), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
 listes changent.
 
 ### Métriques

@@ -103,31 +103,64 @@ const LAST_RUN: &str = "last-run.txt";
 /// The run in progress: its process id and its start (Unix time). Removed at its end.
 const RUNNING: &str = "running.txt";
 
-/// The run of `running.txt`: (process id, start), and whether its process is alive.
+/// The run of `running.txt`: (process id, start), and whether it is in progress. The run
+/// holds a lock on the file that the kernel releases when its process ends, whatever the
+/// way out: a file that is not locked is not a run in progress, whatever process id it
+/// names.
 fn running(state: &Path) -> Option<(u32, i64, bool)> {
-    let text = std::fs::read_to_string(state.join(RUNNING)).ok()?;
+    let path = state.join(RUNNING);
+    let file = std::fs::File::open(&path).ok()?;
+    let in_progress = match file.try_lock_shared() {
+        Ok(()) => false,
+        Err(std::fs::TryLockError::WouldBlock) => true,
+        Err(std::fs::TryLockError::Error(_)) => return None,
+    };
+    let text = std::fs::read_to_string(&path).ok()?;
     let mut it = text.split_whitespace();
     let pid: u32 = it.next()?.parse().ok()?;
     let start: i64 = it.next()?.parse().ok()?;
-    Some((pid, start, alive(pid)))
+    Some((pid, start, in_progress))
 }
 
-/// Whether the process is alive. The service runs on Linux; elsewhere, it is taken as
-/// alive.
-fn alive(pid: u32) -> bool {
-    if cfg!(target_os = "linux") {
-        Path::new(&format!("/proc/{pid}")).exists()
-    } else {
-        true
+/// The lock of the run in progress, on `running.txt`. At the end of the run the file is
+/// emptied, then the lock is released.
+struct RunMark(std::fs::File);
+
+impl RunMark {
+    /// Takes the lock, or says which run holds it.
+    fn take(state: &Path) -> Result<RunMark> {
+        use std::io::Write as _;
+        let path = state.join(RUNNING);
+        let mut file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(&path)
+            .with_context(|| path.display().to_string())?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(std::fs::TryLockError::WouldBlock) => {
+                let since = running(state)
+                    .map(|(pid, start, _)| format!(" since {} (process {pid})", rfc3339(start)))
+                    .unwrap_or_default();
+                anyhow::bail!("a run is in progress{since}; this run is not done");
+            }
+            Err(std::fs::TryLockError::Error(e)) => {
+                return Err(e).with_context(|| path.display().to_string())
+            }
+        }
+        let now = time::OffsetDateTime::now_utc().unix_timestamp();
+        file.set_len(0)?;
+        file.write_all(format!("{} {now}\n", std::process::id()).as_bytes())
+            .with_context(|| path.display().to_string())?;
+        Ok(RunMark(file))
     }
 }
 
-/// Removes `running.txt` at the end of the run, whatever the way out.
-struct RunMark(PathBuf);
-
 impl Drop for RunMark {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = self.0.set_len(0);
     }
 }
 const UPSTREAM: &str = "upstream";
@@ -743,21 +776,7 @@ async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     let state = config.state_dir()?;
     std::fs::create_dir_all(&state).with_context(|| state.display().to_string())?;
     // One run at a time: the daily run and a run started by hand share the working files.
-    if let Some((pid, start, true)) = running(&state) {
-        if pid != std::process::id() {
-            anyhow::bail!(
-                "a run is in progress since {} (process {pid}); this run is not done",
-                rfc3339(start)
-            );
-        }
-    }
-    let now = time::OffsetDateTime::now_utc().unix_timestamp();
-    std::fs::write(
-        state.join(RUNNING),
-        format!("{} {now}\n", std::process::id()),
-    )
-    .with_context(|| state.join(RUNNING).display().to_string())?;
-    let _mark = RunMark(state.join(RUNNING));
+    let _mark = RunMark::take(&state)?;
     let mut report = state::State {
         last_success: state::State::previous_success(&state),
         ..state::State::default()
