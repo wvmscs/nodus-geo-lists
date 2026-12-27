@@ -50,6 +50,7 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E32 | Two runs without change write the same `retention.json`. | Test |
 | E33 | `retention.json` is written at each run. The manifest names it only with `[retention] publish = true`, with every field of a list entry. The node's reading of the published versions accepts this manifest. | Test. Test of the node's reading: `crates/b2-geohash/tests/manifest_retention.rs`. |
 | E34 | A point is read at its age, never before; its value is the point. A point passed over does not lower the value. `retention-state.json` is readable by its account only (mode 600). | Test |
+| E35 | `geo-lists status` and `geo-lists.prom` give the same figures: relays of the union by last verdict, retention times known and 0 by class, witnesses in progress, outcome of the last run. `status` reads the working files only. | Tests |
 
 ## State file
 
@@ -67,9 +68,15 @@ half written. It opens no port.
 | `geo_lists_published_relays{source}` | Relays published for each list |
 | `geo_lists_removed_relays{source}` | Relays left out of each list |
 | `geo_lists_relays_accepted`, `geo_lists_relays_total` | Relays that accepted the signed lists, of those given |
+| `geo_lists_last_run_ok` | 1 when the last run ended without an error, else 0. |
+| `geo_lists_union_relays{state}` | Relays of the union of the geohash lists, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested` (not tested yet). |
+| `geo_lists_retention_relays` | Relays in `retention.json`. |
+| `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
+| `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |
+| `geo_lists_retention_witnesses` | Witnesses of the retention time that still follow points. |
 
-Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, or a
-`geo_lists_check_ok == 0`.
+Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`,
+`geo_lists_last_run_ok == 0`, or a `geo_lists_check_ok == 0`.
 
 ## Data kept
 
@@ -80,7 +87,7 @@ Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, or a
 | `health.json` | One verdict per relay of the union | A relay gone from the union leaves at the next run |
 | `retention-state.json` | The witnesses in progress of each relay of the lists, with their measure keys | A relay gone from every list, and a witness that can no longer change a value, leave at the next run |
 | `published/`, `published-lists/` | The files of the last run | A file no longer published leaves |
-| `geo-lists.prom` | The last state | Written again each run |
+| `geo-lists.prom`, `last-run.txt` | The last state | Written again each run |
 | `tor/` | Tor's directory cache | By Tor |
 
 Nothing grows from day to day, except Tor's cache, which Tor limits. A test checks that a

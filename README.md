@@ -130,6 +130,7 @@ accepts the entry.
 | `geo-lists check` | Does the checks of a run and prints one line for each (`ok` or `missing`, with what to correct). Publishes nothing. Exit status 1 when one fails. |
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`, and writes no witness of the retention time. |
+| `geo-lists status` | The state in a few lines: last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
 | `geo-lists --version` | The version and the commit of the sources. |
@@ -169,6 +170,7 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
 | `geo-lists.prom` | The state of the last run (Metrics). | Each run. |
+| `last-run.txt` | The outcome of the last run: `ok`, or `failed:` and the error. | Each run. |
 | `tor/` | The state of the Tor client inside the program. | By Tor. |
 
 The publication repository receives one commit on the days the lists change.
@@ -189,8 +191,15 @@ reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 | `geo_lists_source_relays{source}` | Relays read from each list. |
 | `geo_lists_published_relays{source}`, `geo_lists_removed_relays{source}` | Relays published and left out, for each list. |
 | `geo_lists_relays_accepted`, `geo_lists_relays_total` | Relays that accepted the signed lists, of those of `[recommended] relays`. |
+| `geo_lists_last_run_ok` | 1 when the last run ended without an error, else 0. |
+| `geo_lists_union_relays{state}` | Relays of the union of the geohash lists, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested` (not tested yet). |
+| `geo_lists_retention_relays` | Relays in `retention.json`. |
+| `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
+| `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |
+| `geo_lists_retention_witnesses` | Witnesses of the retention time that still follow points. |
 
-The supervision alerts when the last success is older than 26 hours, or when a check is 0.
+The supervision alerts when the last success is older than 26 hours, when the last run
+failed, or when a check is 0. Every metric is a gauge.
 
 The journal (`journalctl --user -u geo-lists`, or `-u geo-lists-now` for a run started by
 hand) gives the details of each run: the relays tested and their verdicts, the commit
