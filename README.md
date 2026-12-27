@@ -192,7 +192,7 @@ reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 | `geo_lists_published_relays{source}`, `geo_lists_removed_relays{source}` | Relays published and left out, for each list. |
 | `geo_lists_relays_accepted`, `geo_lists_relays_total` | Relays that accepted the signed lists, of those of `[recommended] relays`. |
 | `geo_lists_last_run_ok` | 1 when the last run ended without an error, else 0. |
-| `geo_lists_relays{state}` | Relays of the union of the geohash lists, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested` (not tested yet). |
+| `geo_lists_union_relays{state}` | Relays of the union of the geohash lists, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested` (not tested yet). |
 | `geo_lists_retention_relays` | Relays in `retention.json`. |
 | `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
 | `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |

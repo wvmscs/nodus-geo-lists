@@ -191,7 +191,7 @@ mod tests {
         assert!(text.contains("geo_lists_relays_total 2\n"));
         assert!(text.contains("geo_lists_build_info{version=\""));
         assert!(text.contains("geo_lists_last_run_ok 1\n"));
-        assert!(text.contains("geo_lists_relays{state=\"untested\"} 0\n"));
+        assert!(text.contains("geo_lists_union_relays{state=\"untested\"} 0\n"));
         assert!(text.contains("geo_lists_retention_known{class=\"nip29\"} 0\n"));
         // A refused run: the date of the last success stays, the failed check shows.
         let refused = State {

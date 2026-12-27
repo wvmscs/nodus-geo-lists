@@ -713,17 +713,18 @@ async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     };
     let result = run_steps(config, settings, push, &state, &mut report).await;
     report.last_run = time::OffsetDateTime::now_utc().unix_timestamp();
-    report.ok = result.is_ok();
     if result.is_ok() && push {
         report.last_success = Some(report.last_run);
     }
-    report.summary = match status::Summary::read(&state) {
-        Ok(s) => Some(s),
-        Err(e) => {
-            eprintln!("state: {e:#}");
-            None
+    // Unreadable working files are a failure of the run: the supervision sees it.
+    let result = match status::Summary::read(&state) {
+        Ok(s) => {
+            report.summary = Some(s);
+            result
         }
+        Err(e) => result.and(Err(e.context("state"))),
     };
+    report.ok = result.is_ok();
     report.write(&state)?;
     // The outcome of the run, for `geo-lists status`.
     let outcome = match &result {

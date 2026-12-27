@@ -118,7 +118,7 @@ impl Summary {
         };
         vec![
             (
-                "geo_lists_relays",
+                "geo_lists_union_relays",
                 "Relays of the union of the geohash lists, by last verdict.",
                 [
                     ("usable", self.usable),
@@ -160,7 +160,13 @@ impl Summary {
             self.union, self.usable, self.refused, self.unknown, self.untested
         )];
         if let Some(o) = &self.oldest_test {
-            out.push(format!("oldest test: {o} (every relay was tested since)"));
+            if self.untested == 0 {
+                out.push(format!("oldest test: {o} (every relay was tested since)"));
+            } else {
+                out.push(format!(
+                    "oldest test: {o} (every tested relay was tested since)"
+                ));
+            }
         }
         let classes: Vec<String> = CLASSES
             .iter()
@@ -214,7 +220,17 @@ mod tests {
         let m = s.metrics();
         assert!(m[0].2.contains(&"{state=\"untested\"} 1".to_owned()));
         assert!(m[2].2.contains(&"{class=\"ephemeral\"} 2".to_owned()));
+        assert!(
+            s.lines()[1].contains("every tested relay"),
+            "{:?}",
+            s.lines()
+        );
         assert!(s.lines()[2].contains("ephemeral 2 (0: 1)"));
+        let all = Summary {
+            untested: 0,
+            ..s.clone()
+        };
+        assert!(all.lines()[1].contains("(every relay was tested since)"));
         // Nothing yet: zeros, no error.
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(Summary::read(empty.path()).unwrap(), Summary::default());
