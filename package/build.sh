@@ -62,7 +62,8 @@ man="$(mktemp -d)"
 nodus-man --src "$tool/docs/man" --out "$man" --version "$version"
 
 # The commit of the sources, shown by the program in its state file (build_info).
-GEO_LISTS_COMMIT="$(git -C "$tool" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+# Given by the caller when the sources are not a git clone (e.g. a tarball of a commit).
+GEO_LISTS_COMMIT="${GEO_LISTS_COMMIT:-$(git -C "$tool" rev-parse --short=12 HEAD 2>/dev/null || echo unknown)}"
 export GEO_LISTS_COMMIT
 
 rm -f "$out"/geo-lists[-_]* "$out/SHA256SUMS"
