@@ -32,6 +32,7 @@ French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.md](INSTAL
    [geohash-relays-net](https://github.com/wvmscs/geohash-relays-net): does the relay
    accept B2's connections (NIP-11 document; a kind 20000 test event only if
    `[check] probe = true`). Every relay's last verdict is kept in the working directory.
+   **Measure** then how long these relays keep an event (section « Retention time »).
 3. **Sort**: each app's list **without the relays that refuse B2**, every other line
    unchanged and in its order, and `manifest.json`. A node applies the app's rule (5
    nearest relays): where nothing was removed it chooses the app's relays and meets
@@ -55,10 +56,71 @@ French version: [README.fr.md](README.fr.md). Installing it: [INSTALL.md](INSTAL
 | --- | --- |
 | `ios.csv`, `android.csv` | Each app's list without the relays that refuse B2 (one file per `[[source]]`). |
 | `manifest.json` | Read first by a node: per list its SHA-256, when it last changed, relays kept and removed; the state of the tests. `schema` is 1. |
+| `retention.json` | The retention time of the relays (section « Retention time »). Sent, and named by the manifest (platform `retention`), only with `[retention] publish = true`. |
 
 How a node reads them (agreed with the node's side): read `manifest.json`, download a list
 only when its SHA-256 changed, check it, keep the last valid copy, else use the embedded
 list; through Tor when Tor is on, never falling back to a direct connection.
+
+## Retention time
+
+Each run also measures how long the relays keep an event of each class. A relay is
+measured once in `rotation_days` days: a relay of the geohash lists when the scan tests it
+and A6 accepts it, a relay of the recommended lists only when its last witnesses are
+`rotation_days` days old.
+
+| Class | Relays | Witness |
+| --- | --- | --- |
+| `ephemeral` (kinds 20000 to 29999) | Geohash lists, `b2_relays` | Kind 29420, no tag, empty content. When the relay refuses it: kind 20001 with `g` = the probe cell (open sea), empty content. |
+| `1059` (NIP-59 envelope) | Geohash lists, `dm_relays`, `inbox_relays` | Kind 1059, `p` = the measure key, content encrypted for it (NIP-44). |
+| `nip29` (kind 9 of a NIP-29 group) | `server_relays` | Kind 9 in the measurement group of the relay: closed, hidden, created once (kind 9007), never deleted. |
+
+- The measure key is new at each scan of a relay. It signs the witnesses `ephemeral` and
+  `1059`, and answers AUTH (NIP-42). It is not the key of the lists. It is kept in
+  `retention-state.json` to read its witnesses again.
+- The key of a measurement group is derived from the key of the lists (HKDF-SHA256,
+  `info` = `geo-lists nip29 measure` followed by the relay's address). It is never written.
+  Without the key of the lists, `nip29` is not measured.
+- Witnesses of one scan have the same `created_at`. A witness is written with the proof of
+  work of the relay's NIP-11 document, or of a refusal `pow:`, up to 26 bits.
+- The scan asks for each witness again at its points (one request, REQ, for the points of
+  the same time, one filter per witness: `kinds`, `authors`, `since` and `until` =
+  `created_at` ± 60 s):
+
+  | Class | During the run of the scan | At the runs of the following days |
+  | --- | --- | --- |
+  | `ephemeral` | 30 s, 1, 2, 4, 8, 15, 30, 60 min | 1 d, 7 d |
+  | `1059`, `nip29` | 1 h | 1, 2, 4, 7, 14, 30, 60 d |
+
+  A point is read at its age, never before; the measure waits for it within the run. A
+  point missed (relay not reached, no answer) is passed over, and the value does not
+  change. Two requests to the same relay are 30 s apart at least. The measure ends 65
+  minutes after its start at most. The witnesses `nip29` have their own key for AUTH: they
+  have their own request.
+- Retention time of a witness: the last point at which the relay gave it back. Absent at
+  the first point: 0. A refused witness, or a reading refused after AUTH: no value. The
+  published value of a class is that of the newest finished witness (absent at a point,
+  or its last point read); a newer witness replaces it as soon as it proves more. A
+  witness whose last point was passed over can only raise the value.
+
+`retention.json` (relays in address order; a relay without a point read, or a class
+without a value, is absent; the same bytes while nothing changed):
+
+```json
+{
+  "schema": 1,
+  "generated_at": "2026-12-28T09:00:00Z",
+  "relays": [
+    { "url": "wss://nostr.hifish.org", "measured_at": "2026-12-28T08:10:00Z", "auth_read": false,
+      "keep": { "1059": 2592000, "ephemeral": 240 } }
+  ]
+}
+```
+
+`keep` gives seconds; 0: the relay does not keep. `auth_read`: the relay asked for AUTH to
+read. The file is written at each run, in `<state>/published/`. Set `[retention] publish`
+to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh`
+accepts the entry.
 
 ## Program
 
@@ -67,7 +129,7 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 | `geo-lists setup` | Prepares the account, without root: settings and token files when absent, the user services (written to `~/.local/share/systemd/user/`, pointing to the program wherever it is), enabled. The service starts only when every check passes. |
 | `geo-lists check` | Does the checks of a run and prints one line for each (`ok` or `missing`, with what to correct). Publishes nothing. Exit status 1 when one fails. |
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
-| `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`. |
+| `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`, and writes no witness of the retention time. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
 | `geo-lists --version` | The version and the commit of the sources. |
@@ -103,7 +165,8 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
-| `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`. | Each run. |
+| `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | Each run. |
+| `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
 | `geo-lists.prom` | The state of the last run (Metrics). | Each run. |
 | `tor/` | The state of the Tor client inside the program. | By Tor. |
@@ -141,7 +204,9 @@ This README, [INSTALL.md](INSTALL.md), `geo-lists --help`, and the man page
 ### Data management
 
 - Retention: each file holds only the last state. A relay gone from the union leaves
-  `health.json` at the next run. Nothing grows from day to day, except Tor's cache, which
+  `health.json` at the next run. A relay gone from every list leaves
+  `retention-state.json` and `retention.json` at the next run; a witness that can no
+  longer change a value leaves `retention-state.json`. Nothing grows from day to day, except Tor's cache, which
   Tor manages itself.
 - Purge: stop the service and delete the state directory. The next run starts again from
   the upstream lists and tests a seventh of the relays.
@@ -156,7 +221,10 @@ Estimates from the code. The state file then gives the real counts of each run:
 - Disk: a few hundred kB for the lists and verdicts, plus the Tor cache (some MB).
 - Network: once a day, two lists of some tens of kB, the NIP-11 document of about
   50 relays (a seventh of about 350), one GitHub commit on the days the lists change, and
-  the signed lists on two relays. Everything except GitHub goes through Tor.
+  the signed lists on two relays. For the retention time, each relay measured gets 2
+  witnesses a week (3 for a server relay, 1 more when the presence replaces T) and 20
+  requests at most. Everything except GitHub goes through Tor.
+- Time: the measure adds up to 65 minutes to a run.
 - Processor and memory: the Tor client dominates while it starts. Between runs the
   service only waits.
 - Run it on a small server with a stable clock, in an ordinary account. A test run never

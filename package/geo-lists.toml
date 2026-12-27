@@ -56,6 +56,13 @@
 # Time of the daily run, in UTC.
 #daily_at_utc = "05:10"
 
+[retention]
+# Each run also measures how long the relays it checks keep an event of each class
+# (ephemeral kinds, kind 1059, NIP-29 groups) and writes retention.json with the lists.
+# true: the manifest names retention.json, and the file is sent with the lists. Set it to
+# true only after a B2 release whose scripts/mk_install/geo-lists-refresh.sh accepts it.
+#publish = false
+
 [recommended]
 # The lists the project recommends to every B2 node, signed with the key of the lists
 # (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`). A node follows a

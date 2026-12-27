@@ -27,7 +27,8 @@ Version de référence en anglais : [README.md](README.md). Installation :
 2. **Tester** un septième des relais, d'abord les nouveaux ou déplacés, puis ceux testés
    il y a le plus longtemps : chaque relais une fois par semaine, sans fatiguer les
    hébergeurs. Le test (A6 de geohash-relays) dit si le relais accepte les connexions de
-   B2.
+   B2. **Mesurer** ensuite combien de temps ces relais gardent un événement (section
+   « Durée de garde »).
 3. **Trier** : la liste de chaque appli **sans les relais qui refusent B2**, les autres
    lignes inchangées. Le nœud y applique la règle de l'appli (les 5 plus proches) : là où
    rien n'est retiré, il retrouve les relais de bitchat ; ailleurs, il prend le suivant.
@@ -44,6 +45,54 @@ Version de référence en anglais : [README.md](README.md). Installation :
    (`B2_LISTS_KEY` des nœuds) et l'écrit en `[recommended] public_key` si les réglages
    n'en ont pas.
 
+## Durée de garde
+
+Chaque passage mesure aussi combien de temps les relais gardent un événement de chaque
+classe. Un relais est mesuré une fois en `rotation_days` jours : un relais des listes
+geohash quand le scan le teste et qu'A6 l'accepte ; un relais des listes recommandées
+seulement quand ses derniers témoins ont `rotation_days` jours.
+
+| Classe | Relais | Témoin |
+| --- | --- | --- |
+| `ephemeral` (kinds 20000 à 29999) | Listes geohash, `b2_relays` | Kind 29420, sans tag, contenu vide. Si le relais le refuse : kind 20001 avec `g` = la cellule de sonde (pleine mer), contenu vide. |
+| `1059` (enveloppe NIP-59) | Listes geohash, `dm_relays`, `inbox_relays` | Kind 1059, `p` = la clé de mesure, contenu chiffré pour elle (NIP-44). |
+| `nip29` (kind 9 d'un groupe NIP-29) | `server_relays` | Kind 9 dans le groupe de mesure du relais : fermé, caché, créé une fois (kind 9007), jamais supprimé. |
+
+- La clé de mesure est neuve à chaque scan d'un relais. Elle signe les témoins
+  `ephemeral` et `1059`, et répond à AUTH (NIP-42). Ce n'est pas la clé des listes. Elle
+  est gardée dans `retention-state.json` pour relire ses témoins.
+- La clé d'un groupe de mesure est dérivée de la clé des listes (HKDF-SHA256, `info` =
+  `geo-lists nip29 measure` suivi de l'adresse du relais). Elle n'est jamais écrite. Sans
+  la clé des listes, `nip29` n'est pas mesuré.
+- Les témoins d'un scan ont le même `created_at`. Un témoin est écrit avec la preuve de
+  travail du document NIP-11 du relais, ou d'un refus `pow:`, jusqu'à 26 bits.
+- Le scan redemande chaque témoin à ses points (une demande REQ pour les points du même
+  moment, un filtre par témoin : `kinds`, `authors`, `since` et `until` = `created_at`
+  ± 60 s) :
+
+  | Classe | Pendant le passage du scan | Aux passages des jours suivants |
+  | --- | --- | --- |
+  | `ephemeral` | 30 s, 1, 2, 4, 8, 15, 30, 60 min | 1 j, 7 j |
+  | `1059`, `nip29` | 1 h | 1, 2, 4, 7, 14, 30, 60 j |
+
+  Un point est lu à son âge, jamais avant ; la mesure l'attend pendant le passage. Un
+  point manqué (relais injoignable, pas de réponse) est sauté, et la valeur ne change pas.
+  Deux demandes au même relais sont espacées de 30 s au moins. La mesure finit au plus 65
+  minutes après son début. Les témoins `nip29` ont leur propre clé pour AUTH : ils ont
+  leur propre demande.
+- Durée de garde d'un témoin : le dernier point auquel le relais l'a rendu. Absent au
+  premier point : 0. Témoin refusé, ou lecture refusée après AUTH : pas de valeur. La
+  valeur publiée d'une classe est celle du témoin fini le plus récent (absent à un point,
+  ou dernier point lu) ; un témoin plus récent la remplace dès qu'il prouve plus. Un
+  témoin dont le dernier point a été sauté peut seulement augmenter la valeur.
+
+`retention.json` (relais dans l'ordre des adresses ; un relais sans point lu, ou une
+classe sans valeur, est absent ; les mêmes octets tant que rien ne change) : format dans
+[README.md](README.md). `keep` donne des secondes ; 0 : le relais ne garde pas.
+`auth_read` : le relais a demandé AUTH pour lire. Le fichier est écrit à chaque passage,
+dans `<state>/published/`. Mettre `[retention] publish` à vrai seulement après une
+release de B2 dont `scripts/mk_install/geo-lists-refresh.sh` accepte l'entrée.
+
 ## Programme
 
 | Commande | Fait |
@@ -51,7 +100,7 @@ Version de référence en anglais : [README.md](README.md). Installation :
 | `geo-lists setup` | Prépare le compte, sans root : fichiers de réglages et de jeton s'ils manquent, services utilisateur, activés. Le service démarre seulement quand tous les contrôles passent. |
 | `geo-lists check` | Fait les contrôles d'un passage et affiche une ligne par contrôle (`ok` ou `missing`, avec quoi corriger). Ne publie rien. Code de sortie 1 si l'un échoue. |
 | `geo-lists serve` | Un passage chaque jour à `[schedule] daily_at_utc` (service utilisateur `geo-lists`). |
-| `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`. |
+| `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`, et n'écrit aucun témoin de durée de garde. |
 | `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
 | `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
 | `geo-lists --version` | La version et le commit des sources. |
@@ -67,6 +116,7 @@ changement du fichier.
 | --- | --- |
 | `ios.csv`, `android.csv` | La liste de chaque appli sans les relais qui refusent B2. |
 | `manifest.json` | Lu en premier par le nœud : par liste son SHA-256, sa date de changement, relais gardés et retirés ; l'état des tests. |
+| `retention.json` | La durée de garde des relais (section « Durée de garde »). Envoyé, et nommé par le manifeste (plateforme `retention`), seulement avec `[retention] publish = true`. |
 
 ## Exploitation
 
@@ -83,7 +133,9 @@ changement du fichier.
 
 Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
 copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
-`health.json` (dernier verdict de chaque relais), `published/` (fichiers envoyés),
+`health.json` (dernier verdict de chaque relais), `retention-state.json` (témoins de
+durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers envoyés,
+et `retention.json`),
 `published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
 `geo-lists.prom` (état du dernier passage), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
 listes changent.
@@ -111,7 +163,9 @@ Ce README, [INSTALL.fr.md](INSTALL.fr.md), `geo-lists --help`, et la page man
 ### Gestion des données
 
 - Rétention : chaque fichier garde seulement le dernier état. Un relais sorti de l'union
-  quitte `health.json` au passage suivant. Rien ne grossit d'un jour à l'autre, sauf le
+  quitte `health.json` au passage suivant. Un relais sorti de toutes les listes quitte
+  `retention-state.json` et `retention.json` au passage suivant ; un témoin qui ne peut
+  plus changer une valeur quitte `retention-state.json`. Rien ne grossit d'un jour à l'autre, sauf le
   cache de Tor, que Tor gère lui-même.
 - Purge : arrêter le service et effacer le dossier d'état. Le passage suivant repart des
   listes amont.
@@ -125,7 +179,10 @@ Estimations tirées du code. Le fichier d'état donne ensuite les comptes réels
 - Disque : quelques centaines de ko, plus le cache de Tor (quelques Mo).
 - Réseau : une fois par jour, deux listes de quelques dizaines de ko, le document NIP-11
   d'environ 50 relais, un commit GitHub les jours de changement, les listes signées sur
-  deux relais. Tout passe par Tor, sauf GitHub.
+  deux relais. Pour la durée de garde, chaque relais mesuré reçoit 2 témoins par semaine
+  (3 pour un relais de serveur, 1 de plus quand la présence remplace T) et 20 demandes au
+  plus. Tout passe par Tor, sauf GitHub.
+- Temps : la mesure ajoute jusqu'à 65 minutes à un passage.
 - Processeur et mémoire : le client Tor domine pendant son démarrage. Entre deux passages,
   le service attend.
 - Un petit serveur à l'horloge juste suffit, dans un compte ordinaire. Un passage d'essai

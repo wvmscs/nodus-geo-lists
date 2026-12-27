@@ -35,6 +35,17 @@ pub struct Config {
     /// The lists the project recommends to every B2 node, signed; absent: none.
     #[serde(default)]
     pub recommended: Option<Recommended>,
+    #[serde(default)]
+    pub retention: Retention,
+}
+
+/// The retention time of the relays (`retention.rs`), measured by the scan and written
+/// to `retention.json` at each run.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Retention {
+    /// The manifest names `retention.json`, and the file is sent with the lists.
+    pub publish: bool,
 }
 
 /// The lists the project recommends (`recommended.rs`): relays of the link between B2
@@ -349,6 +360,7 @@ impl Config {
             "daily_at_utc",
             self.schedule.daily_at_utc.clone(),
         );
+        one("retention", "publish", self.retention.publish.to_string());
         if let Some(r) = &self.recommended {
             one("recommended", "directory", r.directory.clone());
             one(

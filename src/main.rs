@@ -15,12 +15,16 @@
 //!    `recommended.rs`);
 //! 5. sends them to the publication repository as one commit when they changed, and the
 //!    signed lists to the relays of `[recommended]`, through Tor.
+//!
+//! After step 2, the scan also measures how long the relays keep an event of each class
+//! (`retention.rs`): `retention.json`, written at step 3.
 
 mod checks;
 mod config;
 mod github;
 mod lists;
 mod recommended;
+mod retention;
 mod setup;
 mod state;
 
@@ -220,7 +224,13 @@ async fn fetch(config: &Config, state: &Path, tor: &dyn Connector) -> Result<Vec
     Ok(dirs.iter().map(|(n, d)| (n.clone(), d.len())).collect())
 }
 
-async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result<()> {
+/// Returns the relays tested and accepted by A6, with the proof of work (NIP-13) of their
+/// NIP-11 document.
+async fn check(
+    config: &Config,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+) -> Result<std::collections::BTreeMap<String, u32>> {
     let csv = read_opt(&state.join(lists::UNION))?.context("no list yet: run fetch first")?;
     let union: Vec<lists::UnionRelay> = RelayDirectory::parse(&csv, Platform::Ios)
         .relays()
@@ -286,6 +296,14 @@ async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result
             }
         })
         .collect();
+    let accepted = fresh
+        .iter()
+        .filter(|h| h.state != "refused")
+        .map(|h| {
+            let pow = prober.nip11_of(&h.url).map_or(0, |n| n.min_pow_difficulty);
+            (h.url.clone(), pow)
+        })
+        .collect();
     let report = lists::merge(&union, old.as_ref(), fresh, &checked_at, days);
     write_if_changed(&state.join(lists::HEALTH), &report.to_json())?;
     println!(
@@ -295,7 +313,120 @@ async fn check(config: &Config, state: &Path, tor: Arc<dyn Connector>) -> Result
         report.count("unknown"),
         union.len() - report.relays.len()
     );
+    Ok(accepted)
+}
+
+/// The relays of the recommended lists, with the classes measured on each.
+fn recommended_classes(
+    config: &Config,
+) -> std::collections::BTreeMap<String, std::collections::BTreeSet<retention::Class>> {
+    use retention::Class;
+    let mut out: std::collections::BTreeMap<_, std::collections::BTreeSet<Class>> =
+        Default::default();
+    let Some(r) = &config.recommended else {
+        return out;
+    };
+    let lists: [(&[String], Class); 4] = [
+        (&r.b2_relays, Class::Ephemeral),
+        (&r.dm_relays, Class::GiftWrap),
+        (&r.inbox_relays, Class::GiftWrap),
+        (&r.server_relays, Class::Nip29),
+    ];
+    for (relays, class) in lists {
+        for url in relays {
+            if let Some(u) = geohash_relays::directory::normalize_url(url) {
+                out.entry(u).or_default().insert(class);
+            }
+        }
+    }
+    out
+}
+
+/// The measure of the retention time (`retention.rs`), for the relays checked in this
+/// run and the witnesses in progress; at most `RUN_LIMIT`.
+async fn measure(
+    config: &Config,
+    settings: &Path,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+    checked: &std::collections::BTreeMap<String, u32>,
+) -> Result<()> {
+    let csv = read_opt(&state.join(lists::UNION))?.unwrap_or_default();
+    let geohash: std::collections::BTreeSet<String> = RelayDirectory::parse(&csv, Platform::Ios)
+        .relays()
+        .iter()
+        .filter_map(|r| geohash_relays::directory::normalize_url(&r.url))
+        .collect();
+    let recommended = recommended_classes(config);
+    let mut store = retention::Store::load(state)?;
+    let now = geohash_relays_net::nostr::unix_now();
+    let targets = retention::Plan {
+        geohash: &geohash,
+        checked,
+        recommended: &recommended,
+        rotation_days: config.check.rotation_days,
+    }
+    .targets(&mut store, now);
+    let writes = targets.iter().filter(|t| t.write).count();
+    println!(
+        "retention: {} relays, witnesses written on {writes}, up to {} min",
+        targets.len(),
+        retention::RUN_LIMIT / 60
+    );
+    let lists_key = if config.recommended.is_some() {
+        recommended::secret(settings)?
+    } else {
+        None
+    };
+    let ctx = retention::Measure {
+        lists_key,
+        deadline: now + retention::RUN_LIMIT,
+    };
+    let store = retention::run(
+        store,
+        targets,
+        Arc::new(retention::Relays { tor }),
+        Arc::new(retention::SystemClock),
+        Arc::new(ctx),
+    )
+    .await;
+    store.save(state)?;
     Ok(())
+}
+
+/// Writes `retention.json` into `out`; returns its entry for the manifest, kept as it
+/// was while the file does not change.
+fn write_retention(
+    state: &Path,
+    out: &Path,
+    previous: Option<&Manifest>,
+    stamp: &str,
+) -> Result<(ListEntry, bool)> {
+    let store = retention::Store::load(state)?;
+    let path = out.join(retention::FILE);
+    let old = read_opt(&path)?;
+    let text = retention::Report::of(&store, old.as_deref(), stamp).to_json();
+    let wrote = write_if_changed(&path, &text)?;
+    let sha256 = lists::sha256_hex(text.as_bytes());
+    let changed_at = previous
+        .and_then(|m| m.lists.iter().find(|l| l.platform == retention::PLATFORM))
+        .filter(|l| l.sha256 == sha256)
+        .map_or_else(|| stamp.to_owned(), |l| l.changed_at.clone());
+    let relays = serde_json::from_str::<retention::Report>(&text).map_or(0, |r| r.relays.len());
+    Ok((
+        ListEntry {
+            name: retention::NAME.into(),
+            platform: retention::PLATFORM.into(),
+            file: retention::FILE.into(),
+            source: retention::SOURCE.into(),
+            sha256,
+            changed_at,
+            relays,
+            removed: 0,
+            refused_upstream: None,
+        },
+        wrote,
+    ))
 }
 
 /// Returns, per list: (name, relays published, relays left out).
@@ -348,6 +479,12 @@ fn publish(config: &Config, settings: &Path, state: &Path) -> Result<Vec<(String
                 .find(|u| u.name == s.name)
                 .and_then(|u| u.refused_upstream.clone()),
         });
+    }
+    // Written at each run; named by the manifest only with `[retention] publish`.
+    let (entry, wrote) = write_retention(state, out, previous.as_ref(), &stamp)?;
+    if config.retention.publish {
+        changed |= wrote;
+        entries.push(entry);
     }
     let union_len = read_opt(&state.join(lists::UNION))?
         .map(|c| RelayDirectory::parse(&c, Platform::Ios).len())
@@ -523,6 +660,10 @@ async fn send(config: &Config, settings: &Path, state: &Path) -> Result<()> {
         let text = read_opt(&out.join(s.file()))?.with_context(|| s.file())?;
         files.push((format!("{}/{}", p.directory, s.file()), text));
     }
+    if config.retention.publish {
+        let text = read_opt(&out.join(retention::FILE))?.context(retention::FILE)?;
+        files.push((format!("{}/{}", p.directory, retention::FILE), text));
+    }
     files.push((format!("{}/{}", p.directory, lists::MANIFEST), manifest));
     if let Some(r) = &config.recommended {
         for (name, text) in signed {
@@ -604,7 +745,14 @@ async fn run_steps(
     };
     let read = fetch(config, state, tor.as_ref()).await?;
     let tor_for_relays = tor.clone();
-    check(config, state, tor).await?;
+    let checked = check(config, state, tor.clone()).await?;
+    // A test run (`--no-push`) writes nothing on the relays. A failed measure leaves the
+    // witnesses of the previous runs as they were.
+    if push {
+        if let Err(e) = measure(config, settings, state, tor, &checked).await {
+            eprintln!("retention: {e:#}");
+        }
+    }
     let published = publish(config, settings, state)?;
     report.sources = read
         .into_iter()
@@ -898,6 +1046,72 @@ mod tests {
             .filter(|p| p.contains("\n \"geohash-relays-net\""))
             .count();
         assert_eq!(users, 1, "only geo-lists depends on geohash-relays-net");
+    }
+
+    /// E33: `retention.json` is written at each run; the manifest names it, with every
+    /// field of a list entry, only with `[retention] publish = true`, and reads it back.
+    #[test]
+    fn the_manifest_names_retention_only_when_asked() {
+        let (d, settings, _) = account();
+        let state = d.path().join("state");
+        let upstream = state.join(UPSTREAM);
+        std::fs::create_dir_all(&upstream).unwrap();
+        let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/b2-geohash/lists");
+        for f in ["ios.csv", "android.csv"] {
+            std::fs::copy(built_in.join(f), upstream.join(f)).unwrap();
+        }
+        let config = Config::load(&settings).unwrap();
+        assert!(!config.retention.publish);
+        publish(&config, &settings, &state).unwrap();
+        let out = state.join(PUBLISHED);
+        assert!(out.join(retention::FILE).exists());
+        let m = read_manifest(&out).unwrap().unwrap();
+        assert!(m.lists.iter().all(|l| l.platform != retention::PLATFORM));
+        let text = std::fs::read_to_string(&settings)
+            .unwrap()
+            .replace("#publish = false", "publish = true");
+        std::fs::write(&settings, text).unwrap();
+        let config = Config::load(&settings).unwrap();
+        assert!(config.retention.publish);
+        publish(&config, &settings, &state).unwrap();
+        let m = read_manifest(&out).unwrap().unwrap();
+        let e = m
+            .lists
+            .iter()
+            .find(|l| l.platform == retention::PLATFORM)
+            .unwrap();
+        let file = std::fs::read_to_string(out.join(retention::FILE)).unwrap();
+        assert_eq!(
+            (
+                e.name.as_str(),
+                e.file.as_str(),
+                e.source.as_str(),
+                e.removed
+            ),
+            ("retention", "retention.json", "geo-lists", 0)
+        );
+        assert_eq!(e.sha256, lists::sha256_hex(file.as_bytes()));
+        let json: serde_json::Value = serde_json::from_str(&m.to_json()).unwrap();
+        let entry = json["lists"].as_array().unwrap().last().unwrap();
+        for field in [
+            "name",
+            "platform",
+            "file",
+            "source",
+            "sha256",
+            "changed_at",
+            "relays",
+            "removed",
+        ] {
+            assert!(entry.get(field).is_some(), "{field}");
+        }
+        // A second run without change writes the same manifest.
+        let before = std::fs::read_to_string(out.join(lists::MANIFEST)).unwrap();
+        publish(&config, &settings, &state).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(out.join(lists::MANIFEST)).unwrap(),
+            before
+        );
     }
 
     /// D bis: a list left empty leaves the folder, and a second run with the same lists
