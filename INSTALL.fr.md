@@ -55,6 +55,7 @@ Le passage a lieu chaque jour à 05:10 UTC.
   La dernière ligne dit « sent to wvmscs/nodusretis-org », ou « already sent » si rien n'a
   changé.
 - Le service quotidien : `systemctl --user status geo-lists`, `journalctl --user -u geo-lists`.
+- L'état en quelques lignes : `~/.local/bin/geo-lists status`.
 - Les réglages, et d'où vient chaque valeur : `~/.local/bin/geo-lists settings`.
 - Le manuel : `man geo-lists`.
 
@@ -66,6 +67,14 @@ choisir la sienne. Après un changement de l'heure du passage :
 `systemctl --user restart geo-lists`.
 
 ## Mettre à jour
+
+Ce qui change avec la version 0.6.1 :
+
+| Élément | Changement | Action |
+| --- | --- | --- |
+| Le programme et le manuel | Remplacés. Nouvelle commande `geo-lists status`. | Étape 2 |
+| `geo-lists.prom` | Nouvelles métriques : résultat du dernier passage, relais par verdict, durées de garde. | Aucune |
+| Fichiers de travail | Nouveau : `last-run.txt`. | Aucune |
 
 Ce qui change avec la version 0.6.0 :
 

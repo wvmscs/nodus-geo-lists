@@ -101,6 +101,7 @@ release de B2 dont `scripts/mk_install/geo-lists-refresh.sh` accepte l'entrée.
 | `geo-lists check` | Fait les contrôles d'un passage et affiche une ligne par contrôle (`ok` ou `missing`, avec quoi corriger). Ne publie rien. Code de sortie 1 si l'un échoue. |
 | `geo-lists serve` | Un passage chaque jour à `[schedule] daily_at_utc` (service utilisateur `geo-lists`). |
 | `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`, et n'écrit aucun témoin de durée de garde. |
+| `geo-lists status` | L'état en quelques lignes : dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail. |
 | `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
 | `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
 | `geo-lists --version` | La version et le commit des sources. |
@@ -137,7 +138,8 @@ copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
 durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers envoyés,
 et `retention.json`),
 `published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
-`geo-lists.prom` (état du dernier passage), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
+`geo-lists.prom` (état du dernier passage), `last-run.txt` (résultat du dernier
+passage : `ok`, ou `failed:` et l'erreur), et l'état du client Tor (`tor/`). Le dépôt de publication reçoit un commit les jours où les
 listes changent.
 
 ### Métriques
@@ -148,8 +150,10 @@ côté puis renommé : il n'est jamais lu à moitié écrit. L'agent de la super
 comme une cible fichier (`url = "file:<chemin absolu>"`, liste `geo-lists`). Les métriques
 sont décrites dans [README.md](README.md) (section Metrics) : version et commit, date du
 dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et
-retirés, relais qui ont accepté les listes signées. La supervision alerte quand le dernier
-succès a plus de 26 heures, ou quand un contrôle est à 0.
+retirés, relais qui ont accepté les listes signées, résultat du dernier passage, relais de
+l'union par verdict (dont les relais pas encore testés), durées de garde connues et nulles
+par classe, témoins en cours. La supervision alerte quand le dernier succès a plus de 26
+heures, quand le dernier passage a échoué, ou quand un contrôle est à 0.
 
 Le journal (`journalctl --user -u geo-lists`, ou `-u geo-lists-now` pour un passage lancé
 à la main) donne le détail de chaque passage : relais testés et verdicts, commit envoyé,

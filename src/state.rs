@@ -27,6 +27,10 @@ pub struct State {
     pub sources: Vec<(String, usize, usize, usize)>,
     /// Relays of `[recommended] relays` that took the signed lists, and their number.
     pub relays_accepted: Option<(usize, usize)>,
+    /// The run ended without an error.
+    pub ok: bool,
+    /// The figures of the working files (`status.rs`).
+    pub summary: Option<crate::status::Summary>,
 }
 
 fn escape(v: &str) -> String {
@@ -60,6 +64,12 @@ impl State {
             "End of the last run, refused runs included.",
             "gauge",
             vec![format!(" {}", self.last_run)],
+        );
+        metric(
+            "geo_lists_last_run_ok",
+            "1 when the last run ended without an error, else 0.",
+            "gauge",
+            vec![format!(" {}", u8::from(self.ok))],
         );
         if let Some(s) = self.last_success {
             metric(
@@ -111,6 +121,11 @@ impl State {
                     })
                     .collect(),
             );
+        }
+        if let Some(s) = &self.summary {
+            for (name, help, lines) in s.metrics() {
+                metric(name, help, "gauge", lines);
+            }
         }
         if let Some((accepted, total)) = self.relays_accepted {
             metric(
@@ -165,6 +180,8 @@ mod tests {
                 .collect(),
             sources: vec![("ios".into(), 300, 290, 10)],
             relays_accepted: Some((2, 2)),
+            ok: true,
+            summary: Some(crate::status::Summary::default()),
         };
         ok.write(d.path()).unwrap();
         let text = std::fs::read_to_string(d.path().join(FILE)).unwrap();
@@ -173,6 +190,9 @@ mod tests {
         assert!(text.contains("geo_lists_removed_relays{source=\"ios\"} 10\n"));
         assert!(text.contains("geo_lists_relays_total 2\n"));
         assert!(text.contains("geo_lists_build_info{version=\""));
+        assert!(text.contains("geo_lists_last_run_ok 1\n"));
+        assert!(text.contains("geo_lists_relays{state=\"untested\"} 0\n"));
+        assert!(text.contains("geo_lists_retention_known{class=\"nip29\"} 0\n"));
         // A refused run: the date of the last success stays, the failed check shows.
         let refused = State {
             last_run: 200,
@@ -188,6 +208,7 @@ mod tests {
         assert!(text.contains("geo_lists_last_run_timestamp_seconds 200\n"));
         assert!(text.contains("geo_lists_last_success_timestamp_seconds 100\n"));
         assert!(text.contains("geo_lists_check_ok{check=\"push\"} 0\n"));
+        assert!(text.contains("geo_lists_last_run_ok 0\n"));
         // No temporary file left.
         assert_eq!(std::fs::read_dir(d.path()).unwrap().count(), 1);
     }

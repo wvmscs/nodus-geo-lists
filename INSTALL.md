@@ -52,6 +52,7 @@ The run takes place every day at 05:10 UTC.
   the relays are tested); its messages: `journalctl --user -u geo-lists-now`. The last
   line says « sent to wvmscs/nodusretis-org », or « already sent » when nothing changed.
 - The daily service: `systemctl --user status geo-lists`, `journalctl --user -u geo-lists`.
+- The state in a few lines: `~/.local/bin/geo-lists status`.
 - The settings, and where each value comes from: `~/.local/bin/geo-lists settings`.
 - The manual: `man geo-lists`.
 
@@ -62,6 +63,14 @@ starts with `#` shows the program's value. Remove the `#` and give a value to ch
 own. After changing the time of the run: `systemctl --user restart geo-lists`.
 
 ## Updating
+
+What changes in version 0.6.1:
+
+| Item | Change | Action |
+| --- | --- | --- |
+| The program and the manual | Replaced. New command `geo-lists status`. | Step 2 |
+| `geo-lists.prom` | New metrics: outcome of the last run, relays by verdict, retention times. | None |
+| Working files | New: `last-run.txt`. | None |
 
 What changes in version 0.6.0:
 

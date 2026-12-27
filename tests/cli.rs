@@ -130,3 +130,17 @@ fn the_package_refuses_root_installation() {
     assert_eq!(out.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&out.stderr).contains("dpkg-deb -x"));
 }
+
+/// `status` works on a new account, before any run, and reads nothing from the network.
+#[test]
+fn status_before_any_run() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let (ok, setup) = run(home, &["setup", "--files-only"]);
+    assert!(ok, "{setup}");
+    let (ok, status) = run(home, &["status"]);
+    assert!(ok, "{status}");
+    assert!(status.contains("last run: never"), "{status}");
+    assert!(status.contains("not tested yet 0"), "{status}");
+    assert!(status.contains("retention: 0 relays"), "{status}");
+}

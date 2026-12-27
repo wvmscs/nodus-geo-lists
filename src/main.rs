@@ -27,6 +27,7 @@ mod recommended;
 mod retention;
 mod setup;
 mod state;
+mod status;
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -68,6 +69,9 @@ enum Command {
     },
     /// Check the settings file and say where things are.
     Settings,
+    /// The state of the service in a few lines: runs, checks, relays tested and waiting,
+    /// retention time measured. Reads the working files only.
+    Status,
     /// Check the conditions of a run (token and its rights, clock, key of the lists, Tor)
     /// without running; exit 1 when one is missing.
     Check,
@@ -94,6 +98,8 @@ struct Upstream {
 }
 
 const STATE: &str = "state.json";
+/// The outcome of the last run: `ok`, or `failed:` and the error.
+const LAST_RUN: &str = "last-run.txt";
 const UPSTREAM: &str = "upstream";
 const PUBLISHED: &str = "published";
 /// SHA-256 of the last files sent.
@@ -707,10 +713,24 @@ async fn run_once(config: &Config, settings: &Path, push: bool) -> Result<()> {
     };
     let result = run_steps(config, settings, push, &state, &mut report).await;
     report.last_run = time::OffsetDateTime::now_utc().unix_timestamp();
+    report.ok = result.is_ok();
     if result.is_ok() && push {
         report.last_success = Some(report.last_run);
     }
+    report.summary = match status::Summary::read(&state) {
+        Ok(s) => Some(s),
+        Err(e) => {
+            eprintln!("state: {e:#}");
+            None
+        }
+    };
     report.write(&state)?;
+    // The outcome of the run, for `geo-lists status`.
+    let outcome = match &result {
+        Ok(()) => "ok\n".to_owned(),
+        Err(e) => format!("failed: {e:#}\n"),
+    };
+    write_if_changed(&state.join(LAST_RUN), &outcome)?;
     result
 }
 
@@ -790,6 +810,55 @@ async fn check_all(config: &Config, settings: &Path) -> Result<bool> {
         println!("{}", c.line());
     }
     Ok(checks::failures(&all).is_none())
+}
+
+/// The lines of `geo-lists status`.
+fn status_lines(config: &Config) -> Result<Vec<String>> {
+    let state = config.state_dir()?;
+    let prom = read_opt(&state.join(state::FILE))?.unwrap_or_default();
+    let value = |name: &str| {
+        prom.lines()
+            .find_map(|l| l.strip_prefix(name)?.strip_prefix(' '))
+            .and_then(|v| v.trim().parse::<i64>().ok())
+    };
+    let date = |t: Option<i64>| {
+        t.and_then(|t| time::OffsetDateTime::from_unix_timestamp(t).ok())
+            .and_then(|d| d.format(&Rfc3339).ok())
+            .unwrap_or_else(|| "never".into())
+    };
+    let outcome = read_opt(&state.join(LAST_RUN))?
+        .map(|t| t.trim().to_owned())
+        .unwrap_or_else(|| "unknown".into());
+    let (hh, mm) = config.schedule.time()?;
+    let next = time::OffsetDateTime::now_utc() + time::Duration::seconds(until(hh, mm) as i64);
+    let failed: Vec<&str> = prom
+        .lines()
+        .filter_map(|l| l.strip_prefix("geo_lists_check_ok{check=\""))
+        .filter_map(|l| l.strip_suffix("\"} 0"))
+        .collect();
+    let mut out = vec![
+        format!(
+            "last run: {} ({outcome})",
+            date(value("geo_lists_last_run_timestamp_seconds"))
+        ),
+        format!(
+            "last success: {}",
+            date(value("geo_lists_last_success_timestamp_seconds"))
+        ),
+        format!(
+            "next run: {}",
+            date(Some((next.unix_timestamp() + 30) / 60 * 60))
+        ),
+        if prom.is_empty() {
+            "checks: no run yet".to_owned()
+        } else if failed.is_empty() {
+            "checks: all ok at the last run".to_owned()
+        } else {
+            format!("checks failed at the last run: {}", failed.join(", "))
+        },
+    ];
+    out.extend(status::Summary::read(&state)?.lines());
+    Ok(out)
 }
 
 /// Seconds until the next `hh:mm` UTC.
@@ -890,6 +959,12 @@ async fn main() -> Result<()> {
                      with this key",
                     path.display()
                 );
+            }
+            Ok(())
+        }
+        Command::Status => {
+            for line in status_lines(&Config::load(&path)?)? {
+                println!("{line}");
             }
             Ok(())
         }
