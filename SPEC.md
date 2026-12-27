@@ -41,6 +41,14 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E23 | The GitHub token is valid and can write. | Start: the repository answers 200 with the write permission. |
 | E24 | An update keeps the settings, the token, the key and the working files. | Test of an update of an older account |
 | E25 | Each setting has one source. | The default values are in the program. The settings file shows them in comments. `geo-lists settings` gives the source of each value. Test: the template, without its `#`, gives the program's values. |
+| E26 | Retention time: a relay that deletes an ephemeral event after 300 s gives `keep.ephemeral` = 240; a relay that accepts without storing gives 0. | Test, against a simulated relay |
+| E27 | A relay that refuses kind 29420 is measured with the presence (kind 20001, probe cell). T and P refused: no value. | Test |
+| E28 | A relay that asks for AUTH to read gives `auth_read` = true and a value; a reading refused after AUTH gives no value. | Test |
+| E29 | A relay that keeps kind 1059 for 3 days gives `keep.1059` = 172800 after the point of 4 days. | Test |
+| E30 | The measurement group is created once, signed by the key derived from the key of the lists, which is never written. | Test |
+| E31 | 2 witnesses and 20 requests at most a week per relay, 30 s apart at least. | Test |
+| E32 | Two runs without change write the same `retention.json`. | Test |
+| E33 | `retention.json` is written at each run. The manifest names it only with `[retention] publish = true`, with every field of a list entry. The node's reading of the published versions accepts this manifest. | Test. The node's reading (`b2-geohash`, function `verify`) skips an entry of another platform. |
 
 ## State file
 
@@ -69,6 +77,7 @@ Alerts: `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, or a
 | `upstream/<source>.csv` | The last valid copy | Replaced when the upstream list changes |
 | `state.json`, `union.csv` | The last state | Written again each run |
 | `health.json` | One verdict per relay of the union | A relay gone from the union leaves at the next run |
+| `retention-state.json` | The witnesses in progress of each relay of the lists, with their measure keys | A relay gone from every list, and a witness that can no longer change a value, leave at the next run |
 | `published/`, `published-lists/` | The files of the last run | A file no longer published leaves |
 | `geo-lists.prom` | The last state | Written again each run |
 | `tor/` | Tor's directory cache | By Tor |
@@ -82,7 +91,7 @@ second run with the same lists writes nothing more.
 | --- | --- |
 | Disk | Less than 1 MB without `tor/`; some tens of MB for `tor/` |
 | Network | About 100 kB for the two lists, about 50 NIP-11 documents of about 1 kB, one commit of less than 100 kB on the days of change, 4 signed events to 2 relays, and the start of Tor (some MB) |
-| Processor | Some seconds; the run lasts mostly the time the relays take to answer (at most `limit_secs`) |
+| Processor | Some seconds; the run lasts mostly the time the relays take to answer (at most `limit_secs`), then the measure of the retention time (at most 65 minutes) |
 | Memory | Some tens of MB during the run (Tor client); little between runs |
 
 The state file gives the real counts of each run.

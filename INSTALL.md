@@ -63,24 +63,25 @@ own. After changing the time of the run: `systemctl --user restart geo-lists`.
 
 ## Updating
 
-What changes in version 0.5.0:
+What changes in version 0.6.0:
 
 | Item | Change | Action |
 | --- | --- | --- |
 | The program and the manual | Replaced | Step 2 |
 | The services | Written again | Step 3 |
-| `geo-lists.toml`: `[recommended] inbox_relays` | New: the relays of the inboxes of the private messages between B2 nodes. Absent or empty: the list is not published, and each node names the hard-coded relays. | In the section `[recommended]`, add `inbox_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]` |
-| `geo-lists.toml`: `[recommended] directory_relays` | New: the directories where each node publishes the list of its inbox. Absent or empty: not published, the nodes keep their built-in directories. | None |
-| `geo-lists.toml`: other settings | Unchanged. An absent setting takes the program's value. | None |
-| `geo-lists.env`, working files, supervision | Unchanged | None |
+| A run | Also measures how long the relays keep an event (`retention.json`, README « Retention time »). A run lasts up to 65 minutes more. | None |
+| `geo-lists.toml`: `[retention] publish` | New, false by default: `retention.json` is written in the working files, but not sent. | None. Set it to true only when the owner asks. |
+| Working files | New: `retention-state.json`. | None |
+| `geo-lists.toml`: other settings, `geo-lists.env`, supervision | Unchanged. An absent setting takes the program's value. | None |
 
+From a version older than 0.5.0, also add in the section `[recommended]` the line
+`inbox_relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]`.
 From a version older than 0.4.0, also add the line `[recommended] public_key` that
 `geo-lists check` prints, and add the supervision target (step 9).
 
 Then: step 1, step 2, `~/.local/bin/geo-lists setup` (it keeps the settings, the token, the
 key and the working files, and starts the service again when every check passes), then
-`~/.local/bin/geo-lists check`. The next run publishes `inbox-relays.json`; for one run now:
-`systemctl --user start geo-lists-now`.
+`~/.local/bin/geo-lists check`. For one run now: `systemctl --user start geo-lists-now`.
 
 ## Key of the lists
 

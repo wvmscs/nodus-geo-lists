@@ -41,6 +41,14 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E23 | Le jeton GitHub est valide et peut écrire. | Démarrage : le dépôt répond 200 avec le droit d'écriture. |
 | E24 | Une mise à jour garde les réglages, le jeton, la clé et les fichiers de travail. | Test de mise à jour d'un compte plus ancien |
 | E25 | Chaque réglage a une seule source. | Les valeurs par défaut sont dans le programme. Le fichier de réglages les montre en commentaire. `geo-lists settings` donne la source de chaque valeur. Test : le modèle, sans ses `#`, donne les valeurs du programme. |
+| E26 | Durée de garde : un relais qui efface un éphémère après 300 s donne `keep.ephemeral` = 240 ; un relais qui accepte sans stocker donne 0. | Test, contre un relais simulé |
+| E27 | Un relais qui refuse le kind 29420 est mesuré avec la présence (kind 20001, cellule de sonde). T et P refusés : pas de valeur. | Test |
+| E28 | Un relais qui demande AUTH pour lire donne `auth_read` = true et une valeur ; une lecture refusée après AUTH ne donne pas de valeur. | Test |
+| E29 | Un relais qui garde le kind 1059 pendant 3 jours donne `keep.1059` = 172800 après le point de 4 jours. | Test |
+| E30 | Le groupe de mesure est créé une fois, signé par la clé dérivée de la clé des listes, qui n'est jamais écrite. | Test |
+| E31 | 2 témoins et 20 demandes au plus par relais et par semaine, espacées de 30 s au moins. | Test |
+| E32 | Deux passages sans changement écrivent le même `retention.json`. | Test |
+| E33 | `retention.json` est écrit à chaque passage. Le manifeste le nomme seulement avec `[retention] publish = true`, avec tous les champs d'une entrée de liste. La lecture des versions publiées du nœud accepte ce manifeste. | Test. La lecture du nœud (`b2-geohash`, fonction `verify`) saute une entrée d'une autre plateforme. |
 
 ## Fichier d'état
 
@@ -59,6 +67,7 @@ Alertes : `time() - geo_lists_last_success_timestamp_seconds > 26 * 3600`, ou un
 | `upstream/<source>.csv` | La dernière copie valide | Remplacée quand la liste amont change |
 | `state.json`, `union.csv` | Le dernier état | Réécrits à chaque passage |
 | `health.json` | Un verdict par relais de l'union | Un relais sorti de l'union part au passage suivant |
+| `retention-state.json` | Les témoins en cours de chaque relais des listes, avec leurs clés de mesure | Un relais sorti de toutes les listes, et un témoin qui ne peut plus changer une valeur, partent au passage suivant |
 | `published/`, `published-lists/` | Les fichiers du dernier passage | Un fichier qui n'est plus publié part |
 | `geo-lists.prom` | Le dernier état | Réécrit à chaque passage |
 | `tor/` | Le cache de l'annuaire de Tor | Par Tor |
@@ -72,7 +81,7 @@ qu'un second passage avec les mêmes listes n'écrit rien de plus.
 | --- | --- |
 | Disque | Moins de 1 Mo sans `tor/` ; quelques dizaines de Mo pour `tor/` |
 | Réseau | Environ 100 ko pour les deux listes, environ 50 documents NIP-11 d'environ 1 ko, un commit de moins de 100 ko les jours de changement, 4 événements signés vers 2 relais, et le démarrage de Tor (quelques Mo) |
-| Processeur | Quelques secondes ; le passage dure surtout le temps de réponse des relais (au plus `limit_secs`) |
+| Processeur | Quelques secondes ; le passage dure surtout le temps de réponse des relais (au plus `limit_secs`), puis la mesure de la durée de garde (au plus 65 minutes) |
 | Mémoire | Quelques dizaines de Mo pendant le passage (client Tor) ; peu entre deux passages |
 
 Le fichier d'état donne les comptes réels de chaque passage.
