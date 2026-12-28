@@ -65,9 +65,9 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 ## Retention time
 
 Each run also measures how long the relays keep an event of each class. A relay is
-measured once in `rotation_days` days: a relay of the geohash lists when the scan tests it
-and A6 accepts it, a relay of the recommended lists only when its last witnesses are
-`rotation_days` days old.
+measured at least once in `rotation_days` days. A relay of the geohash lists is measured when
+the scan tests it and A6 accepts it. A relay of the recommended lists is also measured when
+its last witnesses are `rotation_days` days old, even if it is in the geohash lists too.
 
 | Class | Relays | Witness |
 | --- | --- | --- |

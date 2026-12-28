@@ -68,7 +68,7 @@ What changes in version 0.6.2:
 
 | Item | Change | Action |
 | --- | --- | --- |
-| The program and the manual | Replaced. The witnesses of the retention time are saved during the run: a run that stops keeps them. `geo-lists status` gives the run in progress. One run at a time. | Step 2 |
+| The program and the manual | Replaced. The witnesses of the retention time are saved during the run: a run that stops keeps them. `geo-lists status` gives the run in progress. One run at a time. A relay of the recommended lists that is also in a geohash list is measured at the next run, then at least every `rotation_days` days. | Step 2 |
 | Working files | New: `running.txt`, during a run. | None |
 
 What changes in version 0.6.1:

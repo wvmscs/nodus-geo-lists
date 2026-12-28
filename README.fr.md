@@ -48,9 +48,10 @@ Version de référence en anglais : [README.md](README.md). Installation :
 ## Durée de garde
 
 Chaque passage mesure aussi combien de temps les relais gardent un événement de chaque
-classe. Un relais est mesuré une fois en `rotation_days` jours : un relais des listes
-geohash quand le scan le teste et qu'A6 l'accepte ; un relais des listes recommandées
-seulement quand ses derniers témoins ont `rotation_days` jours.
+classe. Un relais est mesuré au moins une fois en `rotation_days` jours. Un relais des
+listes geohash est mesuré quand le scan le teste et qu'A6 l'accepte. Un relais des listes
+recommandées est aussi mesuré quand ses derniers témoins ont `rotation_days` jours, même
+s'il est aussi dans les listes geohash.
 
 | Classe | Relais | Témoin |
 | --- | --- | --- |

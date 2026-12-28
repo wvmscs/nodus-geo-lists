@@ -400,8 +400,8 @@ pub struct Plan<'a> {
 
 impl Plan<'_> {
     /// The relays to measure. A relay of the geohash lists gets new witnesses when the
-    /// scan checks it; a relay of the recommended lists only, when its last witnesses are
-    /// `rotation_days` old. A relay that keeps witnesses in progress is read. The relays
+    /// scan checks it; a relay of the recommended lists, also when its last witnesses are
+    /// `rotation_days` old (even if it is in the geohash lists too). A relay that keeps witnesses in progress is read. The relays
     /// that are in no list leave the store.
     pub fn targets(&self, store: &mut Store, now: i64) -> Vec<Target> {
         let mut all: BTreeMap<String, BTreeSet<Class>> = BTreeMap::new();
@@ -418,13 +418,15 @@ impl Plan<'_> {
         all.into_iter()
             .filter_map(|(url, classes)| {
                 let state = store.relays.get(&url);
-                let write = if self.geohash.contains(&url) {
-                    self.checked.contains_key(&url)
-                } else {
-                    state
+                // A relay of the recommended lists follows its rotation even when it is
+                // also in the geohash lists: the scan may not test it for days, or A6 may
+                // refuse it.
+                let by_scan = self.geohash.contains(&url) && self.checked.contains_key(&url);
+                let by_rotation = self.recommended.contains_key(&url)
+                    && state
                         .and_then(|s| s.last_write)
-                        .is_none_or(|t| now - t >= period)
-                };
+                        .is_none_or(|t| now - t >= period);
+                let write = by_scan || by_rotation;
                 let reading = state.is_some_and(|s| s.witnesses.iter().any(|w| !w.done));
                 (write || reading).then(|| Target {
                     pow: self.checked.get(&url).copied().unwrap_or(0),
@@ -1676,6 +1678,51 @@ mod tests {
         );
         let t = plan.targets(&mut store, START);
         assert_eq!(t.len(), 1, "written a day ago: not again");
+    }
+
+    /// A relay of the recommended lists that is also in the geohash lists is measured on
+    /// its rotation, even when the scan does not test it in this run.
+    #[test]
+    fn recommended_relay_in_the_geohash_lists_follows_its_rotation() {
+        let url = "wss://relay001.example".to_owned();
+        let geohash: BTreeSet<String> = [url.clone()].into();
+        let checked: BTreeMap<String, u32> = BTreeMap::new();
+        let recommended: BTreeMap<String, BTreeSet<Class>> =
+            [(url.clone(), [Class::Ephemeral, Class::Nip29].into())].into();
+        let mut store = Store::default();
+        let plan = Plan {
+            geohash: &geohash,
+            checked: &checked,
+            recommended: &recommended,
+            rotation_days: 7,
+        };
+        let t = plan.targets(&mut store, START);
+        assert_eq!(t.len(), 1, "not tested by the scan: measured all the same");
+        assert!(t[0].write);
+        assert_eq!(t[0].pow, 0);
+        assert_eq!(
+            t[0].classes,
+            [Class::Ephemeral, Class::GiftWrap, Class::Nip29].into()
+        );
+        store.relays.insert(
+            url.clone(),
+            RelayState {
+                last_write: Some(START - DAY),
+                ..RelayState::default()
+            },
+        );
+        assert!(
+            plan.targets(&mut store, START).is_empty(),
+            "written a day ago, not tested: not again"
+        );
+        let checked: BTreeMap<String, u32> = [(url.clone(), 8)].into();
+        let plan = Plan {
+            checked: &checked,
+            ..plan
+        };
+        let t = plan.targets(&mut store, START);
+        assert!(t[0].write, "tested by the scan: written again");
+        assert_eq!(t[0].pow, 8);
     }
 
     /// The connections of a run, against a relay on the loopback address that asks for
