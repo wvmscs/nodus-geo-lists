@@ -25,7 +25,7 @@ en service utilisateur. Il ne joint jamais une liste ni un relais sans Tor.
 - `setup [--files-only]`: Prépare le compte, sans root : fichiers de réglages et de jeton s'ils manquent, puis les services utilisateur. Les services démarrent seulement quand tous les contrôles passent.
 - `serve`: Un passage chaque jour à `[schedule] daily_at_utc`. C'est le service utilisateur `geo-lists`.
 - `run [--no-push]`: Un passage maintenant. Avec `--no-push`, les fichiers restent dans *état*`/published`, et aucun témoin de durée de garde n'est écrit.
-- `status`: L'état en quelques lignes : dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail.
+- `status`: L'état en quelques lignes : passage en cours, ou passage arrêté avant sa fin, dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail.
 - `settings`: Vérifie le fichier de réglages et montre où sont les fichiers.
 - `check`: Fait les contrôles d'un passage (jeton, droit d'écriture, horloge, clé des listes, Tor) et affiche une ligne pour chacun, avec ce qu'il faut corriger. Code de sortie 1 si l'un échoue.
 - `keygen`: Crée la clé des listes recommandées s'il n'y en a pas, et affiche sa ligne `public_key` pour les réglages. N'affiche jamais la clé secrète.

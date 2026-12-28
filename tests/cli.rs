@@ -144,3 +144,42 @@ fn status_before_any_run() {
     assert!(status.contains("not tested yet 0"), "{status}");
     assert!(status.contains("retention: 0 relays"), "{status}");
 }
+
+/// `status` says when a run is in progress, or when a run stopped before its end; a second
+/// run does not start while one is in progress. Only the lock on `running.txt` says that a
+/// run is in progress: a live process id in the file is not enough.
+#[test]
+fn status_of_a_run_in_progress() {
+    let d = tempfile::tempdir().unwrap();
+    let home = d.path();
+    let (ok, setup) = run(home, &["setup", "--files-only"]);
+    assert!(ok, "{setup}");
+    let state = home.join(".local/state/geo-lists");
+    std::fs::create_dir_all(&state).unwrap();
+    let path = state.join("running.txt");
+    // A live process that is not a run (this test), without the lock: a run that stopped.
+    std::fs::write(&path, format!("{} 1800000000\n", std::process::id())).unwrap();
+    let (ok, status) = run(home, &["status"]);
+    assert!(ok, "{status}");
+    assert!(
+        status.starts_with("the run started at 2027-01-15T08:00:00Z stopped before its end"),
+        "{status}"
+    );
+    // The lock held, as a run holds it.
+    let file = std::fs::File::open(&path).unwrap();
+    file.lock().unwrap();
+    let (ok, status) = run(home, &["status"]);
+    assert!(ok, "{status}");
+    assert!(
+        status.starts_with("run in progress since 2027-01-15T08:00:00Z"),
+        "{status}"
+    );
+    let (ok, second) = run(home, &["run", "--no-push"]);
+    assert!(!ok, "{second}");
+    assert!(second.contains("a run is in progress since"), "{second}");
+    drop(file);
+    // An empty file: no run, nothing to say.
+    std::fs::write(&path, "").unwrap();
+    let (_, status) = run(home, &["status"]);
+    assert!(status.starts_with("last run:"), "{status}");
+}

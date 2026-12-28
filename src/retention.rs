@@ -400,8 +400,8 @@ pub struct Plan<'a> {
 
 impl Plan<'_> {
     /// The relays to measure. A relay of the geohash lists gets new witnesses when the
-    /// scan checks it; a relay of the recommended lists only, when its last witnesses are
-    /// `rotation_days` old. A relay that keeps witnesses in progress is read. The relays
+    /// scan checks it; a relay of the recommended lists, also when its last witnesses are
+    /// `rotation_days` old (even if it is in the geohash lists too). A relay that keeps witnesses in progress is read. The relays
     /// that are in no list leave the store.
     pub fn targets(&self, store: &mut Store, now: i64) -> Vec<Target> {
         let mut all: BTreeMap<String, BTreeSet<Class>> = BTreeMap::new();
@@ -418,13 +418,15 @@ impl Plan<'_> {
         all.into_iter()
             .filter_map(|(url, classes)| {
                 let state = store.relays.get(&url);
-                let write = if self.geohash.contains(&url) {
-                    self.checked.contains_key(&url)
-                } else {
-                    state
+                // A relay of the recommended lists follows its rotation even when it is
+                // also in the geohash lists: the scan may not test it for days, or A6 may
+                // refuse it.
+                let by_scan = self.geohash.contains(&url) && self.checked.contains_key(&url);
+                let by_rotation = self.recommended.contains_key(&url)
+                    && state
                         .and_then(|s| s.last_write)
-                        .is_none_or(|t| now - t >= period)
-                };
+                        .is_none_or(|t| now - t >= period);
+                let write = by_scan || by_rotation;
                 let reading = state.is_some_and(|s| s.witnesses.iter().any(|w| !w.done));
                 (write || reading).then(|| Target {
                     pow: self.checked.get(&url).copied().unwrap_or(0),
@@ -809,6 +811,10 @@ fn reading_key(w: &Witness, url: &str, ctx: &Measure) -> Option<SigningKey> {
     }
 }
 
+/// What `measure_relay` gives after each change of its state: the witnesses written, then
+/// each point read. The caller saves it, so a run that stops loses nothing.
+pub type Progress<'a> = &'a (dyn Fn(&RelayState) + Send + Sync);
+
 /// The measure of one relay in this run: the witnesses of this scan, then every point
 /// due until the end of the run.
 pub async fn measure_relay<N: Network, C: Clock>(
@@ -817,6 +823,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
     target: &Target,
     mut state: RelayState,
     ctx: &Measure,
+    progress: Progress<'_>,
 ) -> RelayState {
     let url = target.url.as_str();
     if target.write {
@@ -834,6 +841,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
         // A relay not reached keeps its values, and is tried again at the next run.
         if answered {
             state.last_write = Some(now);
+            progress(&state);
         }
     }
     let mut last_req = i64::MIN / 2;
@@ -890,6 +898,7 @@ pub async fn measure_relay<N: Network, C: Clock>(
         if r.answered || r.refused {
             state.measured_at = Some(now);
         }
+        progress(&state);
     }
     if let Some(asked) = asked_this_run {
         state.auth_read = asked;
@@ -898,29 +907,54 @@ pub async fn measure_relay<N: Network, C: Clock>(
     state
 }
 
-/// The measure of every target, at the same time.
+/// The measure of every target, at the same time. `save` receives the whole store after
+/// each change of a relay: the witnesses are kept from the moment they are written.
 pub async fn run<N: Network, C: Clock>(
     mut store: Store,
     targets: Vec<Target>,
     net: Arc<N>,
     clock: Arc<C>,
     ctx: Arc<Measure>,
+    save: impl Fn(&Store),
 ) -> Store {
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, RelayState)>();
     let mut tasks = tokio::task::JoinSet::new();
     for t in targets {
-        let state = store.relays.remove(&t.url).unwrap_or_default();
-        let (net, clock, ctx) = (net.clone(), clock.clone(), ctx.clone());
+        // The store keeps the state of the relay while it is measured: a save at any time
+        // holds every relay.
+        let state = store.relays.get(&t.url).cloned().unwrap_or_default();
+        let (net, clock, ctx, tx) = (net.clone(), clock.clone(), ctx.clone(), tx.clone());
         tasks.spawn(async move {
-            let s = measure_relay(net.as_ref(), clock.as_ref(), &t, state.clone(), &ctx).await;
+            let url = t.url.clone();
+            let progress = move |s: &RelayState| {
+                let _ = tx.send((url.clone(), s.clone()));
+            };
+            let s = measure_relay(net.as_ref(), clock.as_ref(), &t, state, &ctx, &progress).await;
             (t.url, s)
         });
     }
-    while let Some(done) = tasks.join_next().await {
-        match done {
-            Ok((url, s)) => {
-                store.relays.insert(url, s);
+    drop(tx);
+    // A relay whose measure ended: a change sent before its end is older than its result.
+    let mut ended = BTreeSet::new();
+    loop {
+        tokio::select! {
+            // The changes first: those of a relay are all sent before its measure ends.
+            biased;
+            Some((url, s)) = rx.recv() => {
+                if !ended.contains(&url) {
+                    store.relays.insert(url, s);
+                    save(&store);
+                }
             }
-            Err(e) => eprintln!("retention: a measure stopped: {e}"),
+            done = tasks.join_next() => match done {
+                None => break,
+                Some(Ok((url, s))) => {
+                    store.relays.insert(url.clone(), s);
+                    ended.insert(url);
+                    save(&store);
+                }
+                Some(Err(e)) => eprintln!("retention: a measure stopped: {e}"),
+            },
         }
     }
     store
@@ -1220,7 +1254,7 @@ mod tests {
             lists_key,
             deadline: clock.now() + RUN_LIMIT,
         };
-        measure_relay(r, clock.as_ref(), t, state, &ctx).await
+        measure_relay(r, clock.as_ref(), t, state, &ctx, &|_| {}).await
     }
 
     /// Runs one a day from `START` (the first one writes), `days` runs in all.
@@ -1253,6 +1287,56 @@ mod tests {
         let (s, _) = days(how, &[Class::Ephemeral], 1, None).await;
         assert_eq!(s.keep(Class::Ephemeral), Some(240));
         assert!(s.witnesses.iter().all(|w| w.done));
+    }
+
+    /// A run saves the store from the write of the witnesses, then at each point read: a
+    /// run that stops before its end keeps its witnesses. The last save is the result.
+    #[tokio::test]
+    async fn the_store_is_saved_from_the_write() {
+        let how = Behaviour {
+            keep: [(KIND_WITNESS, 300)].into(),
+            ..Behaviour::default()
+        };
+        let (r, clock) = relay(how);
+        clock.0.store(START + WRITE_DELAY, Ordering::SeqCst);
+        let ctx = Measure {
+            lists_key: None,
+            deadline: clock.now() + RUN_LIMIT,
+        };
+        let other = RelayState {
+            last_write: Some(1),
+            ..RelayState::default()
+        };
+        let mut store = Store::default();
+        store
+            .relays
+            .insert("wss://other.example".into(), other.clone());
+        let saves = Mutex::new(Vec::<Store>::new());
+        let end = run(
+            store,
+            vec![target(&[Class::Ephemeral], true)],
+            Arc::new(r),
+            clock,
+            Arc::new(ctx),
+            |s| saves.lock().unwrap().push(s.clone()),
+        )
+        .await;
+        let saves = saves.into_inner().unwrap();
+        assert!(saves.len() >= 3, "{}", saves.len());
+        // The first save: the witness is written, no point is read yet.
+        let first = &saves[0].relays["wss://relay.example"];
+        assert_eq!(first.witnesses.len(), 1);
+        assert!(!first.witnesses[0].done);
+        assert!(first.last_write.is_some());
+        // Every save holds every relay.
+        assert!(saves
+            .iter()
+            .all(|s| s.relays["wss://other.example"] == other));
+        assert_eq!(saves.last(), Some(&end));
+        assert_eq!(
+            end.relays["wss://relay.example"].keep(Class::Ephemeral),
+            Some(240)
+        );
     }
 
     /// Criterion 2: `OK true` without storing gives 0.
@@ -1594,6 +1678,51 @@ mod tests {
         );
         let t = plan.targets(&mut store, START);
         assert_eq!(t.len(), 1, "written a day ago: not again");
+    }
+
+    /// A relay of the recommended lists that is also in the geohash lists is measured on
+    /// its rotation, even when the scan does not test it in this run.
+    #[test]
+    fn recommended_relay_in_the_geohash_lists_follows_its_rotation() {
+        let url = "wss://relay001.example".to_owned();
+        let geohash: BTreeSet<String> = [url.clone()].into();
+        let checked: BTreeMap<String, u32> = BTreeMap::new();
+        let recommended: BTreeMap<String, BTreeSet<Class>> =
+            [(url.clone(), [Class::Ephemeral, Class::Nip29].into())].into();
+        let mut store = Store::default();
+        let plan = Plan {
+            geohash: &geohash,
+            checked: &checked,
+            recommended: &recommended,
+            rotation_days: 7,
+        };
+        let t = plan.targets(&mut store, START);
+        assert_eq!(t.len(), 1, "not tested by the scan: measured all the same");
+        assert!(t[0].write);
+        assert_eq!(t[0].pow, 0);
+        assert_eq!(
+            t[0].classes,
+            [Class::Ephemeral, Class::GiftWrap, Class::Nip29].into()
+        );
+        store.relays.insert(
+            url.clone(),
+            RelayState {
+                last_write: Some(START - DAY),
+                ..RelayState::default()
+            },
+        );
+        assert!(
+            plan.targets(&mut store, START).is_empty(),
+            "written a day ago, not tested: not again"
+        );
+        let checked: BTreeMap<String, u32> = [(url.clone(), 8)].into();
+        let plan = Plan {
+            checked: &checked,
+            ..plan
+        };
+        let t = plan.targets(&mut store, START);
+        assert!(t[0].write, "tested by the scan: written again");
+        assert_eq!(t[0].pow, 8);
     }
 
     /// The connections of a run, against a relay on the loopback address that asks for

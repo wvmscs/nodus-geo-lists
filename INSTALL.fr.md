@@ -68,6 +68,13 @@ choisir la sienne. Après un changement de l'heure du passage :
 
 ## Mettre à jour
 
+Ce qui change avec la version 0.6.2 :
+
+| Élément | Changement | Action |
+| --- | --- | --- |
+| Le programme et le manuel | Remplacés. Les témoins de durée de garde sont enregistrés pendant le passage : un passage arrêté les garde. `geo-lists status` donne le passage en cours. Un passage à la fois. Un relais des listes recommandées qui est aussi dans une liste geohash est mesuré au passage suivant, puis au moins tous les `rotation_days` jours. | Étape 2 |
+| Fichiers de travail | Nouveau : `running.txt`, pendant un passage. | Aucune |
+
 Ce qui change avec la version 0.6.1 :
 
 | Élément | Changement | Action |

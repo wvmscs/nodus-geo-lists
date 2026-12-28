@@ -64,10 +64,10 @@ list; through Tor when Tor is on, never falling back to a direct connection.
 
 ## Retention time
 
-Each run also measures how long the relays keep an event of each class. A relay is
-measured once in `rotation_days` days: a relay of the geohash lists when the scan tests it
-and A6 accepts it, a relay of the recommended lists only when its last witnesses are
-`rotation_days` days old.
+Each run also measures how long the relays keep an event of each class. A relay of the
+geohash lists is measured when the scan tests it and A6 accepts it. A relay of the recommended lists is
+measured at least once in `rotation_days` days: when its last witnesses are `rotation_days`
+days old, even if it is in the geohash lists too.
 
 | Class | Relays | Witness |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ accepts the entry.
 | `geo-lists check` | Does the checks of a run and prints one line for each (`ok` or `missing`, with what to correct). Publishes nothing. Exit status 1 when one fails. |
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`, and writes no witness of the retention time. |
-| `geo-lists status` | The state in a few lines: last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
+| `geo-lists status` | The state in a few lines: the run in progress, or a run that stopped before its end, last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
 | `geo-lists --version` | The version and the commit of the sources. |
@@ -166,11 +166,12 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
-| `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | Each run. |
+| `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | During each run: when the witnesses are written, then at each point read. A run that stops keeps its witnesses. |
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
 | `geo-lists.prom` | The state of the last run (Metrics). | Each run. |
 | `last-run.txt` | The outcome of the last run: `ok`, or `failed:` and the error. | Each run. |
+| `running.txt` | The run in progress: its process and its start. The run holds a lock on it, which the kernel releases when the process ends. A second run does not start while the lock is held. | Emptied at the end of the run. |
 | `tor/` | The state of the Tor client inside the program. | By Tor. |
 
 The publication repository receives one commit on the days the lists change.
