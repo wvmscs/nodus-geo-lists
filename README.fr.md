@@ -113,7 +113,9 @@ catalogue de relais pour eux, dans `<state>/catalogue.json`. Coupé par défaut.
   adresse, jamais un verdict : chaque relais est testé avant d'être un candidat.
 - Les adresses viennent d'inconnus. Les adresses locales et privées, un nom d'utilisateur
   dans l'adresse, et les adresses de plus de 256 octets sont refusés. Seuls les 50
-  premiers relais d'une liste sont gardés. Le catalogue garde 20 000 relais au plus.
+  premiers relais d'une liste, et 50 relais des rapports d'un surveillant, sont gardés. Le
+  catalogue garde 20 000 relais au plus ; les relais des listes geohash et de
+  `[recommended]` entrent toujours.
 - Les relais des listes geohash gardent leur propre test et sa rotation (7 jours), et sont
   testés d'abord ; le catalogue recopie leurs verdicts. Les autres relais sont testés une
   fois en `[catalogue] rotation_days` jours (30), dans `limit_secs` : environ 110 par
@@ -168,7 +170,7 @@ meilleurs candidats de `directory-relays` qui reçoivent cet essai, une fois par
 | Kind refusé | Échoué |
 | Accepté, mais la lecture demande AUTH | Échoué |
 | Accepté, mais introuvable | Échoué |
-| Pas de connexion ou pas de réponse | Inconnu : essayé à nouveau au passage suivant |
+| Pas de connexion ou pas de réponse | Inconnu : essayé à nouveau à la rotation suivante |
 
 Un relais pas encore essayé est affiché « not verified », après ceux qui ont réussi.
 L'essai ne tourne qu'avec `geo-lists run` (jamais avec `--no-push`).

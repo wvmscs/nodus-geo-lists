@@ -522,6 +522,14 @@ mod tests {
         );
         assert!(to_test(&cat, &store, 0, 30, 0).is_empty());
         assert_eq!(to_test(&cat, &store, 5, 30, 0).len(), 5);
+        // A result, Unknown included, waits for the next rotation.
+        cat.relays.get_mut("wss://r00").unwrap().directory = Some(DirectoryTest {
+            outcome: Outcome::Unknown,
+            at: 0,
+        });
+        let urls = to_test(&cat, &store, 5, 30, 86_400);
+        assert!(!urls.contains(&"wss://r00".to_owned()));
+        assert!(to_test(&cat, &store, 5, 30, 30 * 86_400).contains(&"wss://r00".to_owned()));
     }
 
     /// A call to the simulated relay: its name, the event sent, the filter read.

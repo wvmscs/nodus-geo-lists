@@ -592,6 +592,20 @@ mod tests {
             tags_of(&tested("wss://a.example/x", "usable", Some(&ok))),
             None
         );
+        // Payment and proof of work required.
+        let paid = Requirements {
+            payment: true,
+            pow: Some(true),
+            ..req(false)
+        };
+        let t = tags_of(&tested("wss://a.example", "refused", Some(&paid))).unwrap();
+        assert!(t.iter().any(|x| x == &["R", "payment"]));
+        assert!(t.iter().any(|x| x == &["R", "pow"]));
+        // Kind 20000 accepted in the write test.
+        let mut k = tested("wss://a.example", "usable", Some(&ok));
+        k.write_test = Some(true);
+        let t = tags_of(&k).unwrap();
+        assert!(t.iter().any(|x| x == &["k", "20000"]));
         // The NIPs of the document.
         let mut n = tested("wss://a.example", "usable", Some(&ok));
         n.nips = Some(&[1, 42]);

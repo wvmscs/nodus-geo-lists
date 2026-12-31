@@ -504,6 +504,10 @@ async fn catalogue_step(
         }
         for (url, v) in &prober.qualification().verdicts {
             let nip11 = prober.nip11_of(url);
+            // A relay that the time limit kept from a test has no verdict.
+            if !catalogue::reached(complete, nip11.is_some(), v.probed) {
+                continue;
+            }
             let found = probe::found(v, nip11, documents.get(url).map(String::as_str));
             let length = nip11.and_then(|n| n.max_message_length);
             cat.record(url, verdict_state(v, nip11.is_some()), found, length, now);
@@ -523,10 +527,9 @@ async fn catalogue_step(
             let outcome =
                 candidates::directory_test(&relays, &url, now, candidates::READ_AFTER).await;
             println!("catalogue: directory test of {url}: {outcome:?}");
+            // Unknown too: the relay is tested again at the next rotation, not each day.
             if let Some(e) = cat.relays.get_mut(&url) {
-                if outcome != candidates::Outcome::Unknown {
-                    e.directory = Some(candidates::DirectoryTest { outcome, at: now });
-                }
+                e.directory = Some(candidates::DirectoryTest { outcome, at: now });
             }
         }
     }

@@ -75,7 +75,9 @@ pub struct Discovery {
     finished: BTreeMap<String, bool>,
     /// The newest relay list of each author: (date, id, relays).
     lists: BTreeMap<String, (i64, String, Vec<String>)>,
-    reported: BTreeSet<String>,
+    /// The relays that the kind 30166 reports of each author name, at most
+    /// `MAX_PER_LIST` an author.
+    reported: BTreeMap<String, BTreeSet<String>>,
     now: i64,
 }
 
@@ -91,7 +93,7 @@ impl Discovery {
             reading: BTreeMap::new(),
             finished: BTreeMap::new(),
             lists: BTreeMap::new(),
-            reported: BTreeSet::new(),
+            reported: BTreeMap::new(),
             now: 0,
         }
     }
@@ -118,7 +120,7 @@ impl Discovery {
         }
         Discovered {
             named,
-            reported: self.reported.clone(),
+            reported: self.reported.values().flatten().cloned().collect(),
             seeds_answered: self.finished.values().filter(|a| **a).count(),
         }
     }
@@ -176,7 +178,10 @@ impl Discovery {
             }
             KIND_RELAY_DISCOVERY => {
                 if let Some(u) = e.tag("d").and_then(relay_url) {
-                    self.reported.insert(u);
+                    let of_author = self.reported.entry(e.pubkey).or_default();
+                    if of_author.len() < MAX_PER_LIST {
+                        of_author.insert(u);
+                    }
                 }
             }
             _ => {}
@@ -315,7 +320,8 @@ impl Catalogue {
     }
 
     fn named(&mut self, url: &str, source: &str, now: i64) -> Option<&mut Entry> {
-        if !self.relays.contains_key(url) && self.relays.len() >= MAX_RELAYS {
+        // The relays of our own lists always enter: strangers cannot block them.
+        if source != "lists" && !self.relays.contains_key(url) && self.relays.len() >= MAX_RELAYS {
             return None;
         }
         let e = self.relays.entry(url.to_owned()).or_insert_with(|| Entry {
@@ -440,6 +446,13 @@ impl Catalogue {
     }
 }
 
+/// A relay of the run has a verdict: the run was complete, or the relay gave its NIP-11
+/// document or a result of the write test. Otherwise the time limit kept it from a test:
+/// nothing is written, and it stays first in the next plan.
+pub fn reached(complete: bool, nip11: bool, probed: bool) -> bool {
+    complete || nip11 || probed
+}
+
 /// The figures of the catalogue for the metrics.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Figures {
@@ -545,6 +558,50 @@ mod tests {
         assert_eq!(found.named["wss://r0.example"], 2);
         assert!(found.reported.contains("wss://reported.example"));
         assert_eq!(found.seeds_answered, 1);
+        // The kind 30166 reports of one author: the first 50 relays only.
+        let reports: Vec<EventMeta> = (0..500)
+            .map(|i| report(&format!("wss://m{i}.example")))
+            .collect();
+        assert_eq!(read(reports).reported.len(), MAX_PER_LIST);
+    }
+
+    /// E59: a run stopped by its time limit writes nothing for the relays it did not reach:
+    /// a usable relay stays usable, without a new failure.
+    #[test]
+    fn the_time_limit_is_not_a_failure() {
+        let mut c = Catalogue::default();
+        c.add(
+            &found(&["wss://u.example"]),
+            &BTreeSet::new(),
+            &BTreeSet::new(),
+            0,
+        );
+        c.record("wss://u.example", "usable", Found::default(), None, 0);
+        // A batch larger than the limit: this relay was not reached.
+        if reached(false, false, false) {
+            c.record("wss://u.example", "unknown", Found::default(), None, 1);
+        }
+        assert_eq!(c.relays["wss://u.example"].state, "usable");
+        assert_eq!(c.relays["wss://u.example"].failures, 0);
+        assert!(
+            reached(true, false, false),
+            "complete run: no answer is a failure"
+        );
+        assert!(reached(false, true, false) && reached(false, false, true));
+    }
+
+    /// The relays of our lists enter a full catalogue; strangers do not.
+    #[test]
+    fn a_full_catalogue_still_takes_the_relays_of_the_lists() {
+        let mut c = Catalogue::default();
+        for i in 0..MAX_RELAYS {
+            c.relays
+                .insert(format!("wss://x{i}.example"), Entry::default());
+        }
+        let lists: BTreeSet<String> = ["wss://ours.example".to_owned()].into();
+        c.add(&found(&["wss://stranger.example"]), &lists, &lists, 1);
+        assert!(c.relays.contains_key("wss://ours.example"));
+        assert!(!c.relays.contains_key("wss://stranger.example"));
     }
 
     fn found(urls: &[&str]) -> Discovered {

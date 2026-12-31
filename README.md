@@ -140,7 +140,9 @@ directories of inboxes, permanent servers) gain from knowing many more relays. W
   address, never a verdict: every relay is tested before it is a candidate.
 - The addresses come from strangers. Local and private addresses, a user name in the
   address, and addresses longer than 256 bytes are refused. Only the first 50 relays of one
-  relay list are kept. The catalogue holds 20,000 relays at most.
+  relay list, and 50 relays of the reports of one monitor, are kept. The catalogue holds
+  20,000 relays at most; the relays of the geohash lists and of `[recommended]` always
+  enter.
 - The relays of the geohash lists keep their own test and its rotation (7 days), and are
   tested first; the catalogue copies their verdicts. The other relays are tested once in
   `[catalogue] rotation_days` days (30), within `limit_secs`: about 110 a run for 3,300
@@ -191,7 +193,7 @@ candidates of `directory-relays` that get this test, once in each rotation, thro
 | Kind refused | Failed |
 | Accepted, but reading needs AUTH | Failed |
 | Accepted, but not found | Failed |
-| No connection or no answer | Unknown: tested again at the next run |
+| No connection or no answer | Unknown: tested again at the next rotation |
 
 A relay not tested yet is shown as « not verified », after those that passed. The test
 runs only with `geo-lists run` (never with `--no-push`).
