@@ -37,6 +37,35 @@ pub struct Config {
     pub recommended: Option<Recommended>,
     #[serde(default)]
     pub retention: Retention,
+    #[serde(default)]
+    pub monitor: Monitor,
+}
+
+/// The NIP-66 monitor (`monitor.rs`): the verdicts published on Nostr.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Monitor {
+    /// Publish the verdicts (kinds 30166, 10166, 0 and 10002).
+    pub enabled: bool,
+    /// Relays that receive the events, through Tor.
+    pub relays: Vec<String>,
+    /// Events sent per second to one relay, at most.
+    pub events_per_sec: u32,
+    /// The profile of the monitor key (kind 0).
+    pub name: String,
+    pub about: String,
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Monitor {
+            enabled: false,
+            relays: Vec::new(),
+            events_per_sec: 1,
+            name: "geo-lists".into(),
+            about: "Tests Nostr relays through Tor.".into(),
+        }
+    }
 }
 
 /// The retention time of the relays (`retention.rs`), measured by the scan and written
@@ -280,6 +309,15 @@ impl Config {
                 bail!("source {}: https:// address expected", s.name);
             }
         }
+        if c.monitor.events_per_sec == 0 {
+            bail!("[monitor] events_per_sec must be at least 1");
+        }
+        if let Some(r) = c.monitor.relays.iter().find(|r| !r.starts_with("wss://")) {
+            bail!("[monitor] relays: {r} is not a wss:// address");
+        }
+        if c.monitor.enabled && c.monitor.relays.is_empty() {
+            bail!("[monitor] enabled = true needs at least one relay in [monitor] relays");
+        }
         if let Some(k) = c.recommended.as_ref().and_then(|r| r.public_key.as_deref()) {
             if k.len() != 64 || !k.chars().all(|ch| ch.is_ascii_hexdigit()) {
                 bail!("[recommended] public_key: 64 hex digits expected");
@@ -361,6 +399,15 @@ impl Config {
             self.schedule.daily_at_utc.clone(),
         );
         one("retention", "publish", self.retention.publish.to_string());
+        one("monitor", "enabled", self.monitor.enabled.to_string());
+        one("monitor", "relays", format!("{:?}", self.monitor.relays));
+        one(
+            "monitor",
+            "events_per_sec",
+            self.monitor.events_per_sec.to_string(),
+        );
+        one("monitor", "name", self.monitor.name.clone());
+        one("monitor", "about", self.monitor.about.clone());
         if let Some(r) = &self.recommended {
             one("recommended", "directory", r.directory.clone());
             one(
@@ -524,6 +571,9 @@ mod tests {
         let r = c.recommended.expect("the recommended lists");
         assert_eq!(r.directory, "lists");
         assert!(r.relays.iter().all(|u| u.starts_with("wss://")));
+        // E37: the monitor is off unless the administrator turns it on.
+        assert!(!c.monitor.enabled);
+        assert!(!Config::parse("").unwrap().monitor.enabled);
     }
 
     #[test]
@@ -612,6 +662,9 @@ mod tests {
                 "repository = \"nodusretis-org\"",
             ),
             ("public_key = \"032b", "public_key = \"zz2b"),
+            ("events_per_sec = 1", "events_per_sec = 0"),
+            ("relays = []", "relays = [\"ws://x\"]"),
+            ("enabled = false\n", "enabled = true\n"),
         ];
         for (from, to) in bad {
             assert!(example.contains(from), "{from}");

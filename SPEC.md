@@ -51,6 +51,20 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E34 | A point is read at its age, never before; its value is the point. A point passed over does not lower the value. `retention-state.json` is readable by its account only (mode 600). | Test |
 | E35 | `geo-lists status` and `geo-lists.prom` give the same figures: relays of the union by last verdict, retention times known and 0 by class, witnesses in progress, outcome of the last run. `status` reads the working files only. | Tests |
 | E36 | The witnesses are saved in `retention-state.json` when they are written, then at each point read: a run that stops keeps them. One run at a time: a run holds a lock on `running.txt`, which the kernel releases when its process ends, and a run does not start while the lock is held; `geo-lists status` gives the run in progress, or the run that stopped before its end. | Tests |
+| E37 | Without `[monitor] enabled = true`, nothing changes: no key asked, no event, no metric. | Test: `enabled` is false in the template and by default; no metric of the monitor when it is off. Reading: `run_steps` calls the monitor step only when it is on. |
+| E38 | Each verdict gives its kind 30166 event, or none: `usable`, refused for AUTH, payment, restricted writes or proof of work (`R` tags), refused in the write test (`k` = `!20000`): an event. A certificate or a redirection refused, no answer, an address with a path: no event. | Test, one case for each row, with and without a write test |
+| E39 | `d` has one form for one server, with a final `/`. | Test: `host`, `wss://HOST`, `host:443` and `host/` give `wss://host/`; `host:7447` keeps its port; a path gives no event. |
+| E40 | Another reader understands the events. | Test: `a2::Report::parse` of geohash-relays gives back the relay, the requirements and the kinds; the signature is valid. |
+| E41 | `created_at` is the time of the test, also when the event is sent again later. | Test: a refused send, then a second run: same `created_at`. |
+| E42 | `k` and the checks `open`, `read` and `write` appear only with a write test. | Test: `probe = false` gives none of them. |
+| E43 | The requirements come from the data, not from the text of `refusals`. A `health.json` of 0.6.2 is readable. | Test: a file of 0.6.2 loads, and gives no event. |
+| E44 | Kinds 0, 10166 and 10002 are signed again only when they change, content included. | Test: two runs give the same events; a new `about` gives a new kind 0 only. |
+| E45 | At most `events_per_sec` events a second to one relay. | Test with a simulated relay: the arrival times. |
+| E46 | A refusal does not stop the next events. `rate-limited:` or no answer stops the relay for this run. | Test with a simulated relay, for each answer |
+| E47 | A failure of the monitor never stops the lists. The run stays `ok`; the journal and the metrics show the failure. | Test: without the key, the step gives 0 relay reached and no error. |
+| E48 | The monitor key is not the key of the lists, and is never printed. | Tests: the key of the lists is refused as monitor key; `keygen`, `keygen --monitor` and `settings` never print a secret. |
+| E49 | Everything goes through Tor. | Test E12, unchanged: no new feature of the network library. |
+| E50 | `monitor-state.json` does not grow. | Test: a run with the same verdicts gives the same file; a relay removed from the lists leaves it. |
 
 ## State file
 

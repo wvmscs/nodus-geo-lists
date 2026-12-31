@@ -122,6 +122,32 @@ read. The file is written at each run, in `<state>/published/`. Set `[retention]
 to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`
 accepts the entry.
 
+## NIP-66 monitor
+
+With `[monitor] enabled = true`, the last step of a run publishes the verdicts on Nostr,
+as a relay monitor ([NIP-66](https://github.com/nostr-protocol/nips/blob/master/66.md)).
+Other Nostr clients and monitors can read them. Off by default.
+
+- One kind 30166 event for each relay tested in the run, when the verdict says something
+  certain. `d` is the address with a final `/`; `n` is `tor` or `clearnet`; `R` gives the
+  requirements `auth`, `payment`, `writes` and `pow` (`!` = not required); one `N` tag for
+  each NIP of the NIP-11 document; `k` = `20000` or `!20000` only after a write test
+  (`[check] probe = true`); `expiration` = the time of the test + 2 rotations. The date of
+  the event is the time of the test. A relay without an answer, with a certificate or a
+  redirection refused, or with a path in its address gives no event.
+- The announcement (kind 10166: `frequency`, checks `c`), the profile (kind 0: `name` and
+  `about`) and the relay list (kind 10002: `[monitor] relays`) of the monitor key. They are
+  signed again only when they change, content included.
+- The events go through Tor to `[monitor] relays`, at most `events_per_sec` a second to one
+  relay. A refusal does not stop the next events. `rate-limited:` or no answer stops the
+  relay for this run: the rest waits for the next run. `monitor-state.json` keeps what each
+  relay accepted, and a verdict older than one rotation is not sent any more.
+- The monitor key is `B2_MONITOR_SECRET=` in the token file, written by
+  `geo-lists keygen --monitor`. It is not the key of the lists: geo-lists refuses the same
+  key. No command prints it.
+- A failure of the monitor (no key, every relay down) never stops the lists: the run stays
+  `ok`, the journal says why, and the metrics show it.
+
 ## Program
 
 | Command | Does |
@@ -133,6 +159,7 @@ accepts the entry.
 | `geo-lists status` | The state in a few lines: the run in progress, or a run that stopped before its end, last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
+| `geo-lists keygen --monitor` | Creates the key of the NIP-66 monitor (`B2_MONITOR_SECRET=` in the token file) when there is none, and prints its public key. Never prints the secret key. |
 | `geo-lists --version` | The version and the commit of the sources. |
 
 geo-lists is installed and runs in an ordinary account as a `systemd --user` service; nothing is installed or run as root (the `.deb` is extracted with `dpkg-deb -x … ~/.local` and refuses `apt install`).
@@ -166,6 +193,7 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
+| `monitor-state.json` | The last announcement, profile and relay list of the monitor, and the date that each relay of `[monitor] relays` accepted for each event. A relay gone from the lists leaves it. | Each run with the monitor on. |
 | `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | During each run: when the witnesses are written, then at each point read. A run that stops keeps its witnesses. |
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
@@ -198,6 +226,8 @@ reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 | `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
 | `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |
 | `geo_lists_retention_witnesses` | Witnesses of the retention time that still follow points. |
+| `geo_lists_monitor_events{outcome}` | Events of the monitor in the last run: `accepted`, `refused`, `waiting` (for the next run). Absent when the monitor is off. |
+| `geo_lists_monitor_relays`, `geo_lists_monitor_relays_reached` | Relays of `[monitor] relays`, and those that answered or had nothing to receive. 0 reached: the monitor failed (the journal says why). Absent when the monitor is off. |
 
 The supervision alerts when the last success is older than 26 hours, when the last run
 failed, or when a check is 0. Every metric is a gauge.

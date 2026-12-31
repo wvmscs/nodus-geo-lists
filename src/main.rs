@@ -23,6 +23,8 @@ mod checks;
 mod config;
 mod github;
 mod lists;
+mod monitor;
+mod probe;
 mod recommended;
 mod retention;
 mod setup;
@@ -77,7 +79,12 @@ enum Command {
     Check,
     /// Create the key of the recommended lists (B2_LISTS_SECRET= in the token file) when
     /// there is none, and print its public key: B2_LISTS_KEY of the nodes.
-    Keygen,
+    Keygen {
+        /// Create the key of the NIP-66 monitor instead (B2_MONITOR_SECRET=), and print its
+        /// public key.
+        #[arg(long)]
+        monitor: bool,
+    },
     /// Prepare this account (no root): settings and token files when absent, the user
     /// services, then start the daily service with systemctl --user.
     Setup {
@@ -324,7 +331,11 @@ async fn check(
             ""
         }
     );
-    let (prober, complete) = geohash_relays_net::qualify::run(
+    let probe::Run {
+        prober,
+        complete,
+        documents,
+    } = probe::run(
         batch,
         tor,
         config.check.probe,
@@ -353,6 +364,11 @@ async fn check(
             };
             let describe = |f: &geohash_relays::a6::Finding| format!("{} {f:?}", f.requirement());
             let (lat, lon) = place.get(url.as_str()).copied().unwrap_or_default();
+            let found = probe::found(
+                v,
+                prober.nip11_of(url),
+                documents.get(url).map(String::as_str),
+            );
             RelayHealth {
                 url: url.clone(),
                 lat,
@@ -362,6 +378,9 @@ async fn check(
                 state: state.into(),
                 refusals: v.refusals.iter().map(describe).collect(),
                 warnings: v.warnings.iter().map(describe).collect(),
+                requirements: found.requirements,
+                nips: found.nips,
+                write_test: found.write_test,
             }
         })
         .collect();
@@ -857,9 +876,70 @@ async fn run_steps(
         .collect();
     if push {
         send(config, settings, state).await?;
-        report.relays_accepted = send_to_relays(config, settings, state, tor_for_relays).await?;
+        report.relays_accepted =
+            send_to_relays(config, settings, state, tor_for_relays.clone()).await?;
+        // The last step. Its failure never stops the lists: it is reported in the
+        // journal and in the metrics.
+        if config.monitor.enabled {
+            report.monitor = Some(monitor_step(config, settings, state, tor_for_relays).await);
+        }
     }
     Ok(())
+}
+
+/// The monitor step: never an error. A failure (no key, a broken state file) is written
+/// in the journal, and the metrics show no relay reached (E47).
+async fn monitor_step(
+    config: &Config,
+    settings: &Path,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+) -> monitor::Report {
+    match publish_verdicts(config, settings, state, tor).await {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("monitor: {e:#}");
+            monitor::Report {
+                relays: config.monitor.relays.len(),
+                ..monitor::Report::default()
+            }
+        }
+    }
+}
+
+/// The monitor step (`monitor.rs`): the verdicts of `health.json`, published on Nostr.
+async fn publish_verdicts(
+    config: &Config,
+    settings: &Path,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+) -> Result<monitor::Report> {
+    let key = monitor::secret(settings)?;
+    let health = read_health(state)?;
+    let days = config.check.rotation_days;
+    let tested: Vec<monitor::Tested> = health
+        .iter()
+        .flat_map(|h| h.relays.iter())
+        .filter_map(|h| monitor::Tested::of_health(h, days))
+        .collect();
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let step = monitor::Step {
+        settings: &config.monitor,
+        key: &key,
+        dir: state,
+        frequency: i64::from(days) * 86_400,
+        probe: config.check.probe,
+        now,
+    };
+    let report = monitor::run(&step, &tested, |url| {
+        monitor::Live::connect(url, &key, tor.clone())
+    })
+    .await?;
+    println!(
+        "monitor: {} event(s) accepted, {} refused, {} waiting; {} of {} relay(s) reached",
+        report.accepted, report.refused, report.waiting, report.reached, report.relays
+    );
+    Ok(report)
 }
 
 /// `geo-lists check`: every condition of a sending run, Tor included; prints one line
@@ -879,6 +959,16 @@ async fn check_all(config: &Config, settings: &Path) -> Result<bool> {
     });
     for c in &all {
         println!("{}", c.line());
+    }
+    // The monitor is not a condition of a run: its failure never stops the lists.
+    if config.monitor.enabled {
+        match monitor::secret(settings) {
+            Ok(k) => println!(
+                "monitor: key ok, public key {}",
+                recommended::public_hex(&k)
+            ),
+            Err(e) => println!("monitor: {e:#} (the lists still go out)"),
+        }
     }
     Ok(checks::failures(&all).is_none())
 }
@@ -1020,7 +1110,30 @@ async fn main() -> Result<()> {
                 std::process::exit(1)
             }
         }
-        Command::Keygen => {
+        Command::Keygen { monitor: true } => {
+            let key = match monitor::secret(&path) {
+                Ok(k) => {
+                    println!("the key of the monitor already exists");
+                    k
+                }
+                Err(_) if config::env_line(&path, monitor::SECRET)?.is_none() => {
+                    let hex = recommended::new_secret_hex();
+                    config::set_env_line(&path, monitor::SECRET, &hex)?;
+                    println!(
+                        "new key of the monitor, kept in {}",
+                        config::token_path(&path).display()
+                    );
+                    monitor::secret(&path)?
+                }
+                Err(e) => return Err(e),
+            };
+            println!(
+                "public key of the monitor (hex): {}",
+                recommended::public_hex(&key)
+            );
+            Ok(())
+        }
+        Command::Keygen { monitor: false } => {
             let key = match recommended::secret(&path)? {
                 Some(k) => {
                     println!("the key of the recommended lists already exists");
@@ -1184,6 +1297,32 @@ mod tests {
                 "{name:?}: run the tests with GEO_LISTS_WRITE_FIXTURES=1"
             );
         }
+    }
+
+    /// E47, E48: without the monitor key, the monitor step fails and says so, and the run
+    /// goes on; the key of the lists is refused as monitor key; the secret is never
+    /// printed by `keygen --monitor`.
+    #[tokio::test]
+    async fn a_monitor_failure_never_stops_the_lists() {
+        let (d, settings, _) = account();
+        let mut config = Config::load(&settings).unwrap();
+        config.monitor.enabled = true;
+        config.monitor.relays = vec!["wss://dest.example".into()];
+        let state = d.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let tor: Arc<dyn Connector> = Arc::new(Socks5::new("[::1]:9".parse().unwrap()));
+        let r = monitor_step(&config, &settings, &state, tor).await;
+        assert_eq!((r.relays, r.reached, r.accepted), (1, 0, 0));
+        let lists = config::env_line(&settings, recommended::SECRET)
+            .unwrap()
+            .unwrap();
+        config::set_env_line(&settings, monitor::SECRET, &lists).unwrap();
+        let e = match monitor::secret(&settings) {
+            Ok(_) => panic!("the key of the lists is accepted"),
+            Err(e) => e.to_string(),
+        };
+        assert!(e.contains("key of the lists"), "{e}");
+        assert!(!e.contains(&lists));
     }
 
     /// E12: the network library is built with Tor mandatory. Its features `bitchat`,

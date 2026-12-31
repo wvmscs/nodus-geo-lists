@@ -51,6 +51,20 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E34 | Un point est lu à son âge, jamais avant ; sa valeur est le point. Un point sauté ne baisse pas la valeur. `retention-state.json` n'est lisible que par son compte (mode 600). | Test |
 | E35 | `geo-lists status` et `geo-lists.prom` donnent les mêmes chiffres : relais de l'union par dernier verdict, durées de garde connues et nulles par classe, témoins en cours, résultat du dernier passage. `status` lit seulement les fichiers de travail. | Tests |
 | E36 | Les témoins sont enregistrés dans `retention-state.json` dès leur écriture, puis à chaque point lu : un passage arrêté les garde. Un passage à la fois : un passage tient un verrou sur `running.txt`, que le noyau libère à la fin de son processus, et un passage ne démarre pas tant que le verrou est tenu ; `geo-lists status` donne le passage en cours, ou le passage arrêté avant sa fin. | Tests |
+| E37 | Sans `[monitor] enabled = true`, rien ne change : aucune clé demandée, aucun événement, aucune métrique. | Test : `enabled` est faux dans le modèle et par défaut ; aucune métrique du surveillant quand il est coupé. Lecture : `run_steps` n'appelle l'étape du surveillant que s'il est activé. |
+| E38 | Chaque verdict donne son événement kind 30166, ou aucun : `usable`, refusé pour AUTH, paiement, écriture limitée ou preuve de travail (tags `R`), refusé au test d'écriture (`k` = `!20000`) : un événement. Certificat ou redirection refusés, pas de réponse, adresse avec un chemin : aucun événement. | Test, un cas par ligne, avec et sans test d'écriture |
+| E39 | `d` a une seule forme pour un serveur, avec un `/` final. | Test : `host`, `wss://HOST`, `host:443` et `host/` donnent `wss://host/` ; `host:7447` garde son port ; un chemin ne donne aucun événement. |
+| E40 | Un autre lecteur comprend les événements. | Test : `a2::Report::parse` de geohash-relays redonne le relais, les exigences et les kinds ; la signature est valide. |
+| E41 | `created_at` est l'heure du test, aussi quand l'événement est renvoyé plus tard. | Test : un envoi refusé, puis un second passage : même `created_at`. |
+| E42 | `k` et les contrôles `open`, `read` et `write` n'apparaissent qu'avec un test d'écriture. | Test : `probe = false` n'en donne aucun. |
+| E43 | Les exigences viennent des données, pas du texte de `refusals`. Un `health.json` de 0.6.2 se lit. | Test : un fichier de 0.6.2 se charge, et ne donne aucun événement. |
+| E44 | Les kinds 0, 10166 et 10002 ne sont signés à nouveau que s'ils changent, contenu compris. | Test : deux passages donnent les mêmes événements ; un nouvel `about` donne un nouveau kind 0 seulement. |
+| E45 | Au plus `events_per_sec` événements par seconde vers un relais. | Test avec un relais simulé : les heures d'arrivée. |
+| E46 | Un refus n'arrête pas les événements suivants. `rate-limited:` ou une absence de réponse arrête le relais pour ce passage. | Test avec un relais simulé, pour chaque réponse |
+| E47 | Une panne du surveillant n'arrête jamais les listes. Le passage reste `ok` ; le journal et les métriques montrent la panne. | Test : sans la clé, l'étape donne 0 relais atteint et aucune erreur. |
+| E48 | La clé du surveillant n'est pas la clé des listes, et n'est jamais affichée. | Tests : la clé des listes est refusée comme clé du surveillant ; `keygen`, `keygen --monitor` et `settings` n'affichent jamais un secret. |
+| E49 | Tout passe par Tor. | Test E12, inchangé : aucune nouvelle fonction de la bibliothèque réseau. |
+| E50 | `monitor-state.json` ne grossit pas. | Test : un passage avec les mêmes verdicts donne le même fichier ; un relais retiré des listes en sort. |
 
 ## Fichier d'état
 

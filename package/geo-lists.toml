@@ -64,6 +64,20 @@
 # wvmscs/nodus-retis) accepts it.
 #publish = false
 
+[monitor]
+# Publish the verdicts on Nostr, as a relay monitor (NIP-66): one kind 30166 event for each
+# relay tested, when the verdict is certain, and the announcement (kind 10166), profile
+# (kind 0) and relay list (kind 10002) of the monitor key. The key is B2_MONITOR_SECRET= in
+# the token file, written by `geo-lists keygen --monitor`; it is not the key of the lists.
+# A failure of the monitor never stops the lists.
+#enabled = false
+# Relays that receive the events, through Tor. Needed when enabled = true.
+#relays = []
+# Events sent per second to one relay, at most.
+#events_per_sec = 1
+#name = "geo-lists"
+#about = "Tests Nostr relays through Tor."
+
 [recommended]
 # The lists the project recommends to every B2 node, signed with the key of the lists
 # (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`). A node follows a

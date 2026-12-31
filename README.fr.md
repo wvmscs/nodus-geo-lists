@@ -95,6 +95,35 @@ classe sans valeur, est absent ; les mêmes octets tant que rien ne change) : fo
 dans `<state>/published/`. Mettre `[retention] publish` à vrai seulement après une
 release de B2 dont `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)` accepte l'entrée.
 
+## Surveillance NIP-66
+
+Avec `[monitor] enabled = true`, la dernière étape d'un passage publie les verdicts sur
+Nostr, comme un surveillant de relais
+([NIP-66](https://github.com/nostr-protocol/nips/blob/master/66.md)). Les autres clients
+Nostr et les autres surveillants peuvent les lire. Coupé par défaut.
+
+- Un événement kind 30166 pour chaque relais testé pendant le passage, quand le verdict
+  dit quelque chose de certain. `d` est l'adresse avec un `/` final ; `n` vaut `tor` ou
+  `clearnet` ; `R` donne les exigences `auth`, `payment`, `writes` et `pow` (`!` = non
+  exigé) ; un tag `N` par NIP du document NIP-11 ; `k` = `20000` ou `!20000` seulement
+  après un test d'écriture (`[check] probe = true`) ; `expiration` = l'heure du test + 2
+  rotations. La date de l'événement est l'heure du test. Un relais sans réponse, avec un
+  certificat ou une redirection refusés, ou avec un chemin dans son adresse ne donne
+  aucun événement.
+- L'annonce (kind 10166 : `frequency`, contrôles `c`), le profil (kind 0 : `name` et
+  `about`) et la liste de relais (kind 10002 : `[monitor] relays`) de la clé du
+  surveillant. Ils ne sont signés à nouveau que s'ils changent, contenu compris.
+- Les événements partent par Tor vers `[monitor] relays`, au plus `events_per_sec` par
+  seconde vers un relais. Un refus n'arrête pas les événements suivants. `rate-limited:`
+  ou une absence de réponse arrête le relais pour ce passage : le reste attend le passage
+  suivant. `monitor-state.json` garde ce que chaque relais a accepté, et un verdict plus
+  vieux qu'une rotation n'est plus envoyé.
+- La clé du surveillant est `B2_MONITOR_SECRET=` dans le fichier de jeton, écrite par
+  `geo-lists keygen --monitor`. Ce n'est pas la clé des listes : geo-lists refuse la même
+  clé. Aucune commande ne l'affiche.
+- Une panne du surveillant (pas de clé, tous les relais hors service) n'arrête jamais les
+  listes : le passage reste `ok`, le journal dit pourquoi, et les métriques le montrent.
+
 ## Programme
 
 | Commande | Fait |
@@ -106,6 +135,7 @@ release de B2 dont `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)
 | `geo-lists status` | L'état en quelques lignes : passage en cours, ou passage arrêté avant sa fin, dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail. |
 | `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
 | `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
+| `geo-lists keygen --monitor` | Crée la clé du surveillant NIP-66 (`B2_MONITOR_SECRET=` dans le fichier de jeton) si elle manque, et affiche sa clé publique. N'affiche jamais la clé secrète. |
 | `geo-lists --version` | La version et le commit des sources. |
 
 Chaque réglage a une seule source. Sa valeur par défaut est dans le programme ; le fichier
@@ -136,7 +166,9 @@ changement du fichier.
 
 Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
 copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
-`health.json` (dernier verdict de chaque relais), `retention-state.json` (témoins de
+`health.json` (dernier verdict de chaque relais), `monitor-state.json` (dernière annonce,
+profil et liste de relais du surveillant, et date acceptée par chaque relais de
+`[monitor] relays` pour chaque événement), `retention-state.json` (témoins de
 durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers envoyés,
 et `retention.json`),
 `published-lists/` (listes signées et `geohash.json` ; une liste vidée quitte le dossier),
@@ -156,7 +188,8 @@ sont décrites dans [README.md](README.md) (section Metrics) : version et commit
 dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et
 retirés, relais qui ont accepté les listes signées, résultat du dernier passage, relais de
 l'union par verdict (dont les relais pas encore testés), durées de garde connues et nulles
-par classe, témoins en cours. La supervision alerte quand le dernier succès a plus de 26
+par classe, témoins en cours, événements du surveillant acceptés, refusés et en attente,
+relais du surveillant atteints. La supervision alerte quand le dernier succès a plus de 26
 heures, quand le dernier passage a échoué, ou quand un contrôle est à 0.
 
 Le journal (`journalctl --user -u geo-lists`, ou `-u geo-lists-now` pour un passage lancé
