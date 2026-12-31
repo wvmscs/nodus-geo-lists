@@ -19,6 +19,7 @@
 //! After step 2, the scan also measures how long the relays keep an event of each class
 //! (`retention.rs`): `retention.json`, written at step 3.
 
+mod candidates;
 mod catalogue;
 mod checks;
 mod config;
@@ -75,6 +76,16 @@ enum Command {
     /// The state of the service in a few lines: runs, checks, relays tested and waiting,
     /// retention time measured. Reads the working files only.
     Status,
+    /// The candidates of the catalogue for a use (b2-relays, inbox-relays,
+    /// directory-relays, server-relays), best first. Reads the working files only.
+    Candidates {
+        /// The use: the name of a signed list.
+        #[arg(value_parser = clap::builder::PossibleValuesParser::new(candidates::USES))]
+        r#use: String,
+        /// Also the relays left out, with the reason.
+        #[arg(long)]
+        why: bool,
+    },
     /// Check the conditions of a run (token and its rights, clock, key of the lists, Tor)
     /// without running; exit 1 when one is missing.
     Check,
@@ -486,7 +497,7 @@ async fn catalogue_step(
             prober,
             complete,
             documents,
-        } = probe::run(batch, tor, config.check.probe && push, left).await;
+        } = probe::run(batch, tor.clone(), config.check.probe && push, left).await;
         if !complete {
             println!("catalogue: time limit reached: relays without an answer are marked unknown");
         }
@@ -497,9 +508,37 @@ async fn catalogue_step(
             cat.record(url, verdict_state(v, nip11.is_some()), found, length, now);
         }
     }
+    // The directory test writes on the relays of other people: only with `push`, and at
+    // most `directory_test` relays.
+    if push && k.directory_test > 0 {
+        let store = retention::Store::load(state)?;
+        let urls = candidates::to_test(&cat, &store, k.directory_test, k.rotation_days, now);
+        let relays = candidates::Relays { tor: tor.clone() };
+        for url in urls {
+            if started.elapsed() >= budget {
+                println!("catalogue: time limit reached: directory test stopped");
+                break;
+            }
+            let outcome =
+                candidates::directory_test(&relays, &url, now, candidates::READ_AFTER).await;
+            println!("catalogue: directory test of {url}: {outcome:?}");
+            if let Some(e) = cat.relays.get_mut(&url) {
+                if outcome != candidates::Outcome::Unknown {
+                    e.directory = Some(candidates::DirectoryTest { outcome, at: now });
+                }
+            }
+        }
+    }
     cat.prune(now);
     cat.save(state)?;
-    let figures = catalogue::Figures::of(&cat);
+    let store = retention::Store::load(state)?;
+    let mut figures = catalogue::Figures::of(&cat);
+    if k.measure > 0 || k.directory_test > 0 {
+        figures.candidates = candidates::USES
+            .into_iter()
+            .map(|u| (u, candidates::of(u, &cat, &store).0.len()))
+            .collect();
+    }
     println!(
         "catalogue: {} relays: usable {}, refused {}, no answer {}, not tested yet {}",
         cat.relays.len(),
@@ -509,6 +548,39 @@ async fn catalogue_step(
         cat.count("untested")
     );
     Ok(figures)
+}
+
+/// The lines of `geo-lists candidates <use>`.
+fn candidate_lines(state: &Path, use_: &str, why: bool) -> Result<Vec<String>> {
+    let cat = catalogue::Catalogue::load(state)?;
+    let store = retention::Store::load(state)?;
+    let (kept, out) = candidates::of(use_, &cat, &store);
+    let mut lines = vec![format!(
+        "{use_}: {} candidate(s) among {} relays of the catalogue",
+        kept.len(),
+        cat.relays.len()
+    )];
+    for c in &kept {
+        let keep = match (candidates::class_of(use_), c.keep) {
+            (None, _) => String::new(),
+            (Some(_), Some(s)) => format!("  keeps {s} s"),
+            (Some(_), None) => "  retention not measured".into(),
+        };
+        let verified = if use_ == "directory-relays" && !c.verified {
+            "  not verified"
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{}  in {} relay list(s){keep}{verified}",
+            c.url, c.lists
+        ));
+    }
+    if why {
+        lines.push(format!("left out: {}", out.len()));
+        lines.extend(out.into_iter().map(|(url, r)| format!("{url}  {r}")));
+    }
+    Ok(lines)
 }
 
 /// The relays of the recommended lists, with the classes measured on each.
@@ -555,10 +627,17 @@ async fn measure(
     let recommended = recommended_classes(config);
     let mut store = retention::Store::load(state)?;
     let now = geohash_relays_net::nostr::unix_now();
+    let in_catalogue = if config.catalogue.enabled && config.catalogue.measure > 0 {
+        let cat = catalogue::Catalogue::load(state)?;
+        candidates::to_measure(&cat, &store, config.catalogue.measure)
+    } else {
+        Default::default()
+    };
     let targets = retention::Plan {
         geohash: &geohash,
         checked,
         recommended: &recommended,
+        catalogue: &in_catalogue,
         rotation_days: config.check.rotation_days,
     }
     .targets(&mut store, now);
@@ -1294,6 +1373,13 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
+        Command::Candidates { r#use, why } => {
+            let state = Config::load(&path)?.state_dir()?;
+            for line in candidate_lines(&state, &r#use, why)? {
+                println!("{line}");
+            }
+            Ok(())
+        }
         Command::Status => {
             for line in status_lines(&Config::load(&path)?)? {
                 println!("{line}");
@@ -1429,6 +1515,58 @@ mod tests {
                 "{name:?}: run the tests with GEO_LISTS_WRITE_FIXTURES=1"
             );
         }
+    }
+
+    /// E58: `geo-lists candidates` lists the candidates, then with `--why` the relays left
+    /// out and their reason.
+    #[test]
+    fn candidates_command() {
+        let d = tempfile::tempdir().unwrap();
+        let mut cat = catalogue::Catalogue::default();
+        let free = probe::Requirements {
+            auth: false,
+            payment: false,
+            writes: false,
+            pow: Some(false),
+        };
+        cat.relays.insert(
+            "wss://good.example".into(),
+            catalogue::Entry {
+                state: "usable".into(),
+                requirements: Some(free.clone()),
+                nips: Some(vec![1, 42]),
+                lists: 4,
+                ..catalogue::Entry::default()
+            },
+        );
+        cat.relays.insert(
+            "wss://paid.example".into(),
+            catalogue::Entry {
+                state: "refused".into(),
+                requirements: Some(probe::Requirements {
+                    payment: true,
+                    ..free
+                }),
+                nips: Some(vec![42]),
+                ..catalogue::Entry::default()
+            },
+        );
+        cat.save(d.path()).unwrap();
+        let lines = candidate_lines(d.path(), "inbox-relays", false).unwrap();
+        assert_eq!(
+            lines,
+            [
+                "inbox-relays: 1 candidate(s) among 2 relays of the catalogue",
+                "wss://good.example  in 4 relay list(s)  retention not measured",
+            ]
+        );
+        let lines = candidate_lines(d.path(), "directory-relays", true).unwrap();
+        assert_eq!(
+            lines[1],
+            "wss://good.example  in 4 relay list(s)  not verified"
+        );
+        assert_eq!(lines[2], "left out: 1");
+        assert_eq!(lines[3], "wss://paid.example  payment required");
     }
 
     /// E51: the catalogue never changes the geohash lists nor the signed lists: the same

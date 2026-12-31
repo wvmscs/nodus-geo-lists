@@ -29,6 +29,7 @@ en service utilisateur. Il ne joint jamais une liste ni un relais sans Tor.
 - `settings`: Vérifie le fichier de réglages et montre où sont les fichiers.
 - `check`: Fait les contrôles d'un passage (jeton, droit d'écriture, horloge, clé des listes, Tor) et affiche une ligne pour chacun, avec ce qu'il faut corriger. Code de sortie 1 si l'un échoue.
 - `keygen`: Crée la clé des listes recommandées s'il n'y en a pas, et affiche sa ligne `public_key` pour les réglages. N'affiche jamais la clé secrète.
+- `candidates` *usage* [`--why`]: Les candidats du catalogue pour *usage* (`b2-relays`, `inbox-relays`, `directory-relays`, `server-relays`), le meilleur d'abord. Avec `--why`, aussi les relais écartés et la raison. Lit seulement les fichiers de travail.
 - `keygen --monitor`: Crée la clé du surveillant NIP-66 s'il n'y en a pas, et affiche sa clé publique. N'affiche jamais la clé secrète.
 
 ## OPTIONS

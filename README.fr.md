@@ -129,6 +129,50 @@ catalogue de relais pour eux, dans `<state>/catalogue.json`. Coupé par défaut.
 - Avec le surveillant activé, les verdicts du catalogue sont aussi publiés, avec la
   rotation du catalogue.
 
+### Candidats de chaque usage
+
+| Usage | Exigé | Trié par |
+| --- | --- | --- |
+| `b2-relays` | Pas de paiement, pas d'écriture restreinte, messages de 64 Kio ou plus | Événements éphémères acceptés, puis durée de garde `ephemeral` |
+| `inbox-relays` | Pas de paiement, pas d'écriture restreinte, NIP-42 | Durée de garde `1059` |
+| `directory-relays` | Pas de paiement, pas d'écriture restreinte, lecture sans AUTH, essai d'annuaire réussi | Nombre de listes de relais qui nomment le relais |
+| `server-relays` | NIP-29 | Durée de garde `nip29` |
+
+- Un relais n'est candidat qu'après son propre test. Une taille de message que le
+  document NIP-11 ne donne pas n'est pas une raison d'écarter un relais. À égalité : plus
+  de listes de relais d'abord, puis l'adresse.
+- `geo-lists candidates <usage>` affiche les candidats, le meilleur d'abord. Avec
+  `--why`, il affiche aussi les relais écartés, avec la raison. Il lit seulement les
+  fichiers de travail et ne change aucune liste signée.
+- `[catalogue] measure` (0 par défaut, 20 au plus) : les meilleurs candidats de chaque
+  usage reçoivent la mesure de la durée de garde, à leur rotation. Elle écrit des témoins
+  sur les relais d'autres personnes. Ces relais ne sont pas dans `retention.json` tant
+  qu'aucune liste ne les nomme.
+
+### Essai d'annuaire
+
+Le document NIP-11 ne dit pas de façon sûre si un relais prend le kind 10050. Seul un
+essai réel le montre. `[catalogue] directory_test` (0 par défaut) donne le nombre des
+meilleurs candidats de `directory-relays` qui reçoivent cet essai, une fois par rotation,
+à travers Tor :
+
+1. Publier un événement kind 10050 avec une clé jetable.
+2. Attendre 5 secondes. Relire l'événement sur une nouvelle connexion qui ne répond
+   jamais à AUTH.
+3. Demander son effacement (NIP-09, kind 5), signé par la même clé. Un relais peut
+   ignorer cette demande.
+
+| Réponse du relais | Résultat |
+| --- | --- |
+| Accepté, puis relu | Réussi |
+| Kind refusé | Échoué |
+| Accepté, mais la lecture demande AUTH | Échoué |
+| Accepté, mais introuvable | Échoué |
+| Pas de connexion ou pas de réponse | Inconnu : essayé à nouveau au passage suivant |
+
+Un relais pas encore essayé est affiché « not verified », après ceux qui ont réussi.
+L'essai ne tourne qu'avec `geo-lists run` (jamais avec `--no-push`).
+
 ## Surveillance NIP-66
 
 Avec `[monitor] enabled = true`, la dernière étape d'un passage publie les verdicts sur
@@ -167,6 +211,7 @@ Nostr et les autres surveillants peuvent les lire. Coupé par défaut.
 | `geo-lists serve` | Un passage chaque jour à `[schedule] daily_at_utc` (service utilisateur `geo-lists`). |
 | `geo-lists run [--no-push]` | Un passage maintenant ; `--no-push` garde les listes dans `<state>/published`, et n'écrit aucun témoin de durée de garde. |
 | `geo-lists status` | L'état en quelques lignes : passage en cours, ou passage arrêté avant sa fin, dernier passage et son résultat, dernier succès, prochain passage, contrôles en échec, relais testés et pas encore testés, durées de garde mesurées. Lit seulement les fichiers de travail. |
+| `geo-lists candidates <usage> [--why]` | Les candidats du catalogue pour un usage, le meilleur d'abord ; avec `--why`, aussi les relais écartés et la raison. Lit seulement les fichiers de travail. |
 | `geo-lists settings` | Vérifie les réglages, dit où sont les fichiers, et donne chaque réglage avec sa source : `file` (le fichier) ou `built-in` (le programme). |
 | `geo-lists keygen` | Voir ci-dessus. N'affiche jamais la clé secrète. |
 | `geo-lists keygen --monitor` | Crée la clé du surveillant NIP-66 (`B2_MONITOR_SECRET=` dans le fichier de jeton) si elle manque, et affiche sa clé publique. N'affiche jamais la clé secrète. |

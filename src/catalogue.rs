@@ -277,6 +277,9 @@ pub struct Entry {
     /// From the NIP-11 document (`limitation.max_message_length`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_message_length: Option<u64>,
+    /// The last directory test (kind 10050), for `directory-relays`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub directory: Option<crate::candidates::DirectoryTest>,
     /// The relay is in a geohash list: its test is the one of `health.json`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub geohash: bool,

@@ -155,6 +155,47 @@ directories of inboxes, permanent servers) gain from knowing many more relays. W
 - With the monitor on, the verdicts of the catalogue are published too, with the rotation
   of the catalogue.
 
+### Candidates for each use
+
+| Use | Required | Sorted by |
+| --- | --- | --- |
+| `b2-relays` | No payment, no restricted writes, messages of 64 KiB or more | Ephemeral events accepted, then retention `ephemeral` |
+| `inbox-relays` | No payment, no restricted writes, NIP-42 | Retention `1059` |
+| `directory-relays` | No payment, no restricted writes, reading without AUTH, directory test passed | Number of relay lists that name the relay |
+| `server-relays` | NIP-29 | Retention `nip29` |
+
+- A relay is a candidate only after its own test. A message size that the NIP-11
+  document does not give is not a reason to leave a relay out. Ties: more relay lists
+  first, then the address.
+- `geo-lists candidates <use>` prints the candidates, best first. With `--why`, it also
+  prints the relays left out, with the reason. It reads the working files only and changes
+  no signed list.
+- `[catalogue] measure` (0 by default, 20 at most): the best candidates of each use get
+  the retention measure, on their rotation. It writes witnesses on the relays of other
+  people. These relays are not in `retention.json` while no list names them.
+
+### Directory test
+
+The NIP-11 document does not reliably say whether a relay takes kind 10050. Only a real
+test shows it. `[catalogue] directory_test` (0 by default) gives the number of the best
+candidates of `directory-relays` that get this test, once in each rotation, through Tor:
+
+1. Publish a kind 10050 event with a throwaway key.
+2. Wait 5 seconds. Read the event again on a new connection that never answers AUTH.
+3. Ask for its deletion (NIP-09, kind 5), signed by the same key. A relay can ignore
+   this request.
+
+| Answer of the relay | Result |
+| --- | --- |
+| Accepted, then read again | Passed |
+| Kind refused | Failed |
+| Accepted, but reading needs AUTH | Failed |
+| Accepted, but not found | Failed |
+| No connection or no answer | Unknown: tested again at the next run |
+
+A relay not tested yet is shown as « not verified », after those that passed. The test
+runs only with `geo-lists run` (never with `--no-push`).
+
 ## NIP-66 monitor
 
 With `[monitor] enabled = true`, the last step of a run publishes the verdicts on Nostr,
@@ -190,6 +231,7 @@ Other Nostr clients and monitors can read them. Off by default.
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`, and writes no witness of the retention time. |
 | `geo-lists status` | The state in a few lines: the run in progress, or a run that stopped before its end, last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
+| `geo-lists candidates <use> [--why]` | The candidates of the catalogue for a use, best first; with `--why`, also the relays left out and the reason. Reads the working files only. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
 | `geo-lists keygen --monitor` | Creates the key of the NIP-66 monitor (`B2_MONITOR_SECRET=` in the token file) when there is none, and prints its public key. Never prints the secret key. |

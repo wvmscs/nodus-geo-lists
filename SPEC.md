@@ -72,8 +72,11 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E55 | A hostile address is refused. | Test: `localhost`, private addresses, a user name in the address, 300 bytes: none enters. |
 | E56 | One author cannot fill the catalogue. | Test: a list of 10,000 relays: only the first 50 are kept; the newest list of an author counts. |
 | E57 | Discovery goes through Tor, without the feature `census` of the network library. | Test E12, unchanged. |
+| E58 | `candidates` applies the table « Candidates for each use » of the README. | Tests: one relay for each reason to be left out, and the order of the others; the command prints the candidates, then with `--why` the relays left out and their reason. |
 | E59 | A relay without an answer is tested less often, then again when it answers. | Test: 3 failures: next test after 90 days; one answer: the normal rotation. |
 | E60 | The catalogue does not grow without limit. | Test: a second run with the same sources gives the same file; a relay without a source for 90 days and without an answer leaves. |
+| E61 | The retention measure covers at most `measure` candidates of each use (20 at most). These relays are not in `retention.json`. | Tests: 30 candidates, `measure = 20`: 20 relays; `measure = 0`: none, so no event written for the catalogue; a candidate measured is not in `retention.json` until a list names it; `measure = 21` is a settings error. |
+| E62 | The directory test gives the result of the table « Directory test » of the README, on at most `directory_test` candidates, and asks for the deletion of its event. | Test: one simulated relay for each row of the table. The reading is a new connection that never answers AUTH. The deletion request has the key of the event. `directory_test = 0`: no relay tested. |
 
 ## State file
 

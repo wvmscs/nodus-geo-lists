@@ -92,7 +92,7 @@
 # The tests of the catalogue stop after this many seconds.
 #limit_secs = 900
 # Candidates of each use whose retention time is measured (events written on the relays
-# of other people). 0: none.
+# of other people). 0: none; 20 at most.
 #measure = 0
 # Candidates for directory-relays that get the directory test (a kind 10050 event written
 # on the relays of other people). 0: none.

@@ -24,6 +24,7 @@ It never reaches a list or a relay without Tor.
 - `serve`: Run every day at `[schedule] daily_at_utc`. This is the user service `geo-lists`.
 - `run [--no-push]`: Do one run now. With `--no-push`, the files stay in *state*`/published`, and no witness of the retention time is written.
 - `status`: The state in a few lines: the run in progress, or a run that stopped before its end, last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only.
+- `candidates` *use* [`--why`]: The candidates of the catalogue for *use* (`b2-relays`, `inbox-relays`, `directory-relays`, `server-relays`), best first. With `--why`, also the relays left out and the reason. Reads the working files only.
 - `settings`: Check the settings file and show where the files are.
 - `check`: Do the checks of a run (token, write access, clock, key of the lists, Tor) and print one line for each, with what to correct. Exit status 1 when one fails.
 - `keygen`: Create the key of the recommended lists when there is none, and print its `public_key` line for the settings. Never prints the secret key.

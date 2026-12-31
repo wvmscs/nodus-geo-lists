@@ -371,6 +371,9 @@ impl Config {
         {
             bail!("[catalogue] seeds: {r} is not a public ws:// or wss:// address");
         }
+        if c.catalogue.measure > 20 {
+            bail!("[catalogue] measure: 20 at most (events written on the relays of other people)");
+        }
         if c.catalogue.enabled && c.catalogue.seeds.is_empty() {
             bail!("[catalogue] enabled = true needs at least one seed");
         }
@@ -746,6 +749,7 @@ mod tests {
             ("relays = []", "relays = [\"ws://x\"]"),
             ("rotation_days = 30", "rotation_days = 0"),
             ("\"wss://purplepag.es\"", "\"wss://localhost\""),
+            ("measure = 0", "measure = 21"),
         ];
         for (from, to) in bad {
             assert!(example.contains(from), "{from}");

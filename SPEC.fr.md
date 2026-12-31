@@ -72,8 +72,11 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E55 | Une adresse hostile est refusée. | Test : `localhost`, adresses privées, nom d'utilisateur dans l'adresse, 300 octets : aucune n'entre. |
 | E56 | Un auteur seul ne peut pas remplir le catalogue. | Test : une liste de 10 000 relais : seuls les 50 premiers sont gardés ; la liste la plus récente d'un auteur compte. |
 | E57 | La découverte passe par Tor, sans la fonction `census` de la bibliothèque réseau. | Test E12, inchangé. |
+| E58 | `candidates` applique la table « Candidats de chaque usage » du README. | Tests : un relais pour chaque raison d'être écarté, et l'ordre des autres ; la commande affiche les candidats, puis avec `--why` les relais écartés et leur raison. |
 | E59 | Un relais sans réponse est testé moins souvent, puis à nouveau quand il répond. | Test : 3 échecs : test suivant après 90 jours ; une réponse : la rotation normale. |
 | E60 | Le catalogue ne grossit pas sans limite. | Test : un second passage avec les mêmes sources donne le même fichier ; un relais sans source depuis 90 jours et sans réponse sort. |
+| E61 | La mesure de la durée de garde couvre au plus `measure` candidats de chaque usage (20 au plus). Ces relais ne sont pas dans `retention.json`. | Tests : 30 candidats, `measure = 20` : 20 relais ; `measure = 0` : aucun, donc aucun événement écrit pour le catalogue ; un candidat mesuré n'est pas dans `retention.json` tant qu'une liste ne le nomme pas ; `measure = 21` est une erreur de réglage. |
+| E62 | L'essai d'annuaire donne le résultat de la table « Essai d'annuaire » du README, sur au plus `directory_test` candidats, et demande l'effacement de son événement. | Test : un relais simulé pour chaque ligne de la table. La lecture est une nouvelle connexion qui ne répond jamais à AUTH. La demande d'effacement a la clé de l'événement. `directory_test = 0` : aucun relais essayé. |
 
 ## Fichier d'état
 
