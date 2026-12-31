@@ -561,6 +561,12 @@ fn automatic_step(config: &Config, state: &Path, push: bool) -> Option<Config> {
     let k = &config.catalogue;
     let r = config.recommended.as_ref()?;
     if k.automatic.is_empty() {
+        // The uses that left automatic start again from the settings when they come back.
+        if push && state.join(automatic::FILE).exists() {
+            if let Err(e) = automatic::Added::default().save(state) {
+                eprintln!("automatic: {e:#}");
+            }
+        }
         return None;
     }
     let loaded = (|| -> Result<_> {
@@ -1773,6 +1779,17 @@ mod tests {
         assert_eq!(kept.lists["inbox-relays"], ["wss://c0.example"]);
         config.catalogue.automatic.clear();
         assert!(automatic_step(&config, &state, true).is_none());
+        assert!(automatic::Added::load(&state).unwrap().lists.is_empty());
+        // The use comes back: one relay added again, not all the old ones.
+        config.catalogue.automatic = vec!["inbox-relays".into()];
+        automatic_step(&config, &state, true).unwrap();
+        automatic_step(&config, &state, true).unwrap();
+        config.catalogue.automatic.clear();
+        automatic_step(&config, &state, true);
+        config.catalogue.automatic = vec!["inbox-relays".into()];
+        let back = automatic_step(&config, &state, true).unwrap();
+        let r = back.recommended.as_ref().unwrap();
+        assert_eq!(r.inbox_relays.len(), fixed.len() + 1);
     }
 
     /// E52: seeds down: the catalogue step ends within its time limit, without an error,

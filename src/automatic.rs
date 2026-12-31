@@ -120,7 +120,7 @@ pub fn choose(
         let url = added.remove(i);
         changes.push(Change::Removed { url, why });
     }
-    // At most one addition, when there is room and nothing was removed for a failure.
+    // At most one addition, when there is room; never the relay removed in this run.
     if fixed.len() + added.len() < size {
         let removed: Vec<&str> = changes
             .iter()

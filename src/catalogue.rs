@@ -419,9 +419,15 @@ impl Catalogue {
             let Some(t) = crate::monitor::unix(&h.checked_at) else {
                 continue;
             };
+            let new_test = e.checked_at != Some(t);
             e.checked_at = Some(t);
             e.state = h.state.clone();
-            if h.state != "unknown" {
+            if h.state == "unknown" {
+                // One failure for each new test without an answer.
+                if new_test {
+                    e.failures += 1;
+                }
+            } else {
                 e.answered_at = Some(t);
                 e.failures = 0;
                 e.requirements = h.requirements.clone();
@@ -720,5 +726,19 @@ mod tests {
         assert_eq!(e.state, "usable");
         assert!(e.geohash);
         assert_eq!(e.nips.as_deref(), Some(&[1, 42][..]));
+        // No answer: one failure for each new test, not for each run.
+        let mut silent = health.clone();
+        silent.relays[0].state = "unknown".into();
+        silent.relays[0].checked_at = "2027-01-01T05:10:00Z".into();
+        c.copy_health(&silent);
+        c.copy_health(&silent);
+        assert_eq!(c.relays["wss://g.example"].failures, 1);
+        silent.relays[0].checked_at = "2027-01-07T05:10:00Z".into();
+        c.copy_health(&silent);
+        assert_eq!(c.relays["wss://g.example"].failures, 2);
+        let mut back = health.clone();
+        back.relays[0].checked_at = "2027-01-14T05:10:00Z".into();
+        c.copy_health(&back);
+        assert_eq!(c.relays["wss://g.example"].failures, 0);
     }
 }
