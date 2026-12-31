@@ -482,10 +482,7 @@ mod tests {
         });
         let urls =
             |u: &str| -> Vec<String> { of(u, &cat, &store).0.into_iter().map(|c| c.url).collect() };
-        assert_eq!(
-            urls("b2-relays"),
-            ["wss://b", "wss://a"]
-        );
+        assert_eq!(urls("b2-relays"), ["wss://b", "wss://a"]);
         assert_eq!(urls("inbox-relays"), ["wss://a", "wss://auth", "wss://b"]);
         assert_eq!(
             urls("directory-relays"),

@@ -77,6 +77,9 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E60 | The catalogue does not grow without limit. | Test: a second run with the same sources gives the same file; a relay without a source for 90 days and without an answer leaves. |
 | E61 | The retention measure covers at most `measure` candidates of each use (20 at most). These relays are not in `retention.json`. | Tests: 30 candidates, `measure = 20`: 20 relays; `measure = 0`: none, so no event written for the catalogue; a candidate measured is not in `retention.json` until a list names it; `measure = 21` is a settings error. |
 | E62 | The directory test gives the result of the table « Directory test » of the README, on at most `directory_test` candidates, and asks for the deletion of its event. | Test: one simulated relay for each row of the table. The reading is a new connection that never answers AUTH. The deletion request has the key of the event. `directory_test = 0`: no relay tested. |
+| E63 | Without `automatic`, no signed list changes because of the catalogue. | Test: a catalogue full of good candidates, `automatic = []`: the settings as they are, no `automatic.json`; E51 gives the same bytes. |
+| E64 | An automatic list follows the rules of « Automatic choice » of the README. | Tests: relays of the settings kept first, size limit, candidate not verified, better candidate ignored, removal after 3 failures, one change a run, a relay that the settings now name, return to the settings. |
+| E65 | A wrong value of `automatic` is refused when the settings are read. | Test: `dm-relays`, `ios`, `geohash`, and `inbox-relays` with `measure = 0`, `directory-relays` with `directory_test = 0`: a clear error each time. |
 
 ## State file
 

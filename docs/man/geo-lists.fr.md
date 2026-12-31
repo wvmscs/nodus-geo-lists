@@ -48,6 +48,7 @@ en service utilisateur. Il ne joint jamais une liste ni un relais sans Tor.
 - `~/.config/b2/geo-lists.env`: Jetons et clés, mode 600.
 - `~/.local/state/geo-lists/`: Fichiers de travail : listes, verdicts, fichiers envoyés, état de Tor. Seul le dernier état est gardé.
 - `~/.local/state/geo-lists/catalogue.json`: Le catalogue de relais (`[catalogue]`).
+- `~/.local/state/geo-lists/automatic.json`: Les relais ajoutés aux listes de `[catalogue] automatic`.
 - `~/.local/state/geo-lists/monitor-state.json`: Ce que chaque relais de `[monitor] relays` a accepté.
 - `~/.local/state/geo-lists/retention-state.json`: Témoins de durée de garde en cours, avec leurs clés de mesure.
 - `~/.local/state/geo-lists/geo-lists.prom`: État du dernier passage, pour la supervision : date du dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et retirés, résultat du dernier passage, relais par dernier verdict, durées de garde mesurées.

@@ -77,6 +77,9 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E60 | Le catalogue ne grossit pas sans limite. | Test : un second passage avec les mêmes sources donne le même fichier ; un relais sans source depuis 90 jours et sans réponse sort. |
 | E61 | La mesure de la durée de garde couvre au plus `measure` candidats de chaque usage (20 au plus). Ces relais ne sont pas dans `retention.json`. | Tests : 30 candidats, `measure = 20` : 20 relais ; `measure = 0` : aucun, donc aucun événement écrit pour le catalogue ; un candidat mesuré n'est pas dans `retention.json` tant qu'une liste ne le nomme pas ; `measure = 21` est une erreur de réglage. |
 | E62 | L'essai d'annuaire donne le résultat de la table « Essai d'annuaire » du README, sur au plus `directory_test` candidats, et demande l'effacement de son événement. | Test : un relais simulé pour chaque ligne de la table. La lecture est une nouvelle connexion qui ne répond jamais à AUTH. La demande d'effacement a la clé de l'événement. `directory_test = 0` : aucun relais essayé. |
+| E63 | Sans `automatic`, aucune liste signée ne change à cause du catalogue. | Test : un catalogue plein de bons candidats, `automatic = []` : les réglages tels quels, pas de `automatic.json` ; E51 donne les mêmes octets. |
+| E64 | Une liste automatique suit les règles de « Choix automatique » du README. | Tests : relais des réglages gardés en tête, limite de taille, candidat non vérifié, meilleur candidat ignoré, retrait après 3 échecs, un changement par passage, un relais que les réglages nomment maintenant, retour aux réglages. |
+| E65 | Une mauvaise valeur de `automatic` est refusée à la lecture des réglages. | Test : `dm-relays`, `ios`, `geohash`, et `inbox-relays` avec `measure = 0`, `directory-relays` avec `directory_test = 0` : une erreur claire à chaque fois. |
 
 ## Fichier d'état
 

@@ -196,6 +196,31 @@ candidates of `directory-relays` that get this test, once in each rotation, thro
 A relay not tested yet is shown as « not verified », after those that passed. The test
 runs only with `geo-lists run` (never with `--no-push`).
 
+### Automatic choice
+
+`[catalogue] automatic` (empty by default) names the uses whose signed list geo-lists
+completes by itself. Every node in `recommended` mode follows these lists, so the change
+is slow and limited:
+
+- The relays of `[recommended]` are always kept, first and in their order. The program
+  only adds relays after them, up to `automatic_size` relays in all (8).
+- Only a candidate that passed the real test of its use is added: a retention time
+  measured (more than 0 for `inbox-relays` and `server-relays`), or the directory test
+  for `directory-relays`.
+- An added relay stays while it meets the requirements, even when a better one appears.
+  It leaves when it no longer meets them, or after 3 tests in a row without an answer.
+- At most one relay is added and one removed, for each list and each run.
+- Each change is written in the journal with its reason
+  (`automatic: inbox-relays: added wss://… (best candidate, keeps 172800 s)`).
+- `automatic` accepts `b2-relays`, `inbox-relays`, `directory-relays` and
+  `server-relays`. Any other name is a settings error, `dm-relays` and the geohash lists
+  included. A use whose real test is at 0 (`measure`, or `directory_test` for
+  `directory-relays`) is also a settings error.
+- When a use leaves `automatic`, its list returns to the relays of `[recommended]` at the
+  next run.
+
+Turn it on only after a check of the candidates by hand (`geo-lists candidates <use>`).
+
 ## NIP-66 monitor
 
 With `[monitor] enabled = true`, the last step of a run publishes the verdicts on Nostr,
@@ -269,6 +294,7 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
 | `catalogue.json` | The catalogue of relays (section « Catalogue of relays »). | Each run with the catalogue on. |
+| `automatic.json` | The relays that the automatic choice added to each list. | Each run with `[catalogue] automatic` (not with `--no-push`). |
 | `monitor-state.json` | The last announcement, profile and relay list of the monitor, and the date that each relay of `[monitor] relays` accepted for each event. A relay gone from the lists leaves it. | Each run with the monitor on. |
 | `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | During each run: when the witnesses are written, then at each point read. A run that stops keeps its witnesses. |
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |

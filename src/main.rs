@@ -19,6 +19,7 @@
 //! After step 2, the scan also measures how long the relays keep an event of each class
 //! (`retention.rs`): `retention.json`, written at step 3.
 
+mod automatic;
 mod candidates;
 mod catalogue;
 mod checks;
@@ -550,6 +551,78 @@ async fn catalogue_step(
     Ok(figures)
 }
 
+/// The automatic step (`automatic.rs`): the settings with the lists of `[catalogue]
+/// automatic` completed, or `None` when no list is automatic. It never fails: an error
+/// leaves the lists of the settings. `push`: the choice is kept in `automatic.json`.
+fn automatic_step(config: &Config, state: &Path, push: bool) -> Option<Config> {
+    let k = &config.catalogue;
+    let r = config.recommended.as_ref()?;
+    if k.automatic.is_empty() {
+        return None;
+    }
+    let loaded = (|| -> Result<_> {
+        Ok((
+            automatic::Added::load(state)?,
+            catalogue::Catalogue::load(state)?,
+            retention::Store::load(state)?,
+        ))
+    })();
+    let (before, cat, store) = match loaded {
+        Ok(v) => v,
+        Err(e) => {
+            eprintln!("automatic: {e:#}; the lists of the settings are signed");
+            return None;
+        }
+    };
+    let mut completed = config.clone();
+    let mut after = automatic::Added::default();
+    for use_ in &k.automatic {
+        let fixed = settings_list(r, use_).to_vec();
+        let previous = before.lists.get(use_).cloned().unwrap_or_default();
+        let (added, changes) =
+            automatic::choose(use_, &fixed, &previous, k.automatic_size, &cat, &store);
+        for c in changes {
+            match c {
+                automatic::Change::Added { url, why } => {
+                    println!("automatic: {use_}: added {url} ({why})");
+                }
+                automatic::Change::Removed { url, why } => {
+                    println!("automatic: {use_}: removed {url} ({why})");
+                }
+            }
+        }
+        if let Some(rc) = completed.recommended.as_mut() {
+            settings_list_mut(rc, use_).extend(added.iter().cloned());
+        }
+        after.lists.insert(use_.clone(), added);
+    }
+    if push {
+        if let Err(e) = after.save(state) {
+            eprintln!("automatic: {e:#}");
+        }
+    }
+    Some(completed)
+}
+
+/// The relays of `[recommended]` for a use of the catalogue.
+fn settings_list<'a>(r: &'a config::Recommended, use_: &str) -> &'a [String] {
+    match use_ {
+        "b2-relays" => &r.b2_relays,
+        "inbox-relays" => &r.inbox_relays,
+        "directory-relays" => &r.directory_relays,
+        _ => &r.server_relays,
+    }
+}
+
+fn settings_list_mut<'a>(r: &'a mut config::Recommended, use_: &str) -> &'a mut Vec<String> {
+    match use_ {
+        "b2-relays" => &mut r.b2_relays,
+        "inbox-relays" => &mut r.inbox_relays,
+        "directory-relays" => &mut r.directory_relays,
+        _ => &mut r.server_relays,
+    }
+}
+
 /// The lines of `geo-lists candidates <use>`.
 fn candidate_lines(state: &Path, use_: &str, why: bool) -> Result<Vec<String>> {
     let cat = catalogue::Catalogue::load(state)?;
@@ -624,7 +697,20 @@ async fn measure(
         .iter()
         .filter_map(|r| geohash_relays::directory::normalize_url(&r.url))
         .collect();
-    let recommended = recommended_classes(config);
+    let mut recommended = recommended_classes(config);
+    // The relays that the automatic choice added are relays of the signed lists too.
+    if config.recommended.is_some() {
+        for (use_, urls) in automatic::Added::load(state)?.lists {
+            if !config.catalogue.automatic.contains(&use_) {
+                continue;
+            }
+            if let Some(class) = candidates::class_of(&use_) {
+                for u in urls {
+                    recommended.entry(u).or_default().insert(class);
+                }
+            }
+        }
+    }
     let mut store = retention::Store::load(state)?;
     let now = geohash_relays_net::nostr::unix_now();
     let in_catalogue = if config.catalogue.enabled && config.catalogue.measure > 0 {
@@ -1056,6 +1142,10 @@ async fn run_steps(
             eprintln!("retention: {e:#}");
         }
     }
+    // `[catalogue] automatic`: the lists to sign, completed. Empty: the settings as they
+    // are.
+    let completed = automatic_step(config, state, push);
+    let config = completed.as_ref().unwrap_or(config);
     let published = publish(config, settings, state)?;
     report.sources = read
         .into_iter()
@@ -1613,6 +1703,73 @@ mod tests {
         assert_eq!(before, after);
         assert!(before.0.iter().any(|(n, _)| n == "ios.csv"));
         assert!(before.1.iter().any(|(n, _)| n == "dm-relays.json"));
+    }
+
+    /// E63, E64: with `automatic = []`, a catalogue full of good candidates changes no
+    /// signed list; with `automatic = ["inbox-relays"]`, one relay is added after the
+    /// relays of the settings, and only that list changes.
+    #[test]
+    fn automatic_lists() {
+        let (d, settings, _) = account();
+        let state = d.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut config = Config::load(&settings).unwrap();
+        config.catalogue.enabled = true;
+        config.catalogue.measure = 5;
+        let mut cat = catalogue::Catalogue::default();
+        let mut store = retention::Store::default();
+        for i in 0..10 {
+            let url = format!("wss://c{i}.example");
+            cat.relays.insert(
+                url.clone(),
+                catalogue::Entry {
+                    state: "usable".into(),
+                    requirements: Some(probe::Requirements {
+                        auth: false,
+                        payment: false,
+                        writes: false,
+                        pow: Some(false),
+                    }),
+                    nips: Some(vec![1, 29, 42]),
+                    max_message_length: Some(1 << 20),
+                    lists: 10 - i,
+                    ..catalogue::Entry::default()
+                },
+            );
+            let mut s = retention::RelayState::default();
+            for class in [
+                retention::Class::Ephemeral,
+                retention::Class::GiftWrap,
+                retention::Class::Nip29,
+            ] {
+                let mut w = retention::Witness::refused(class, 0);
+                w.refused = false;
+                w.value = Some(86_400);
+                s.witnesses.push(w);
+            }
+            store.relays.insert(url, s);
+        }
+        cat.save(&state).unwrap();
+        store.save(&state).unwrap();
+        assert!(automatic_step(&config, &state, true).is_none());
+        assert!(!state.join(automatic::FILE).exists());
+        config.catalogue.automatic = vec!["inbox-relays".into()];
+        let fixed = config.recommended.as_ref().unwrap().inbox_relays.clone();
+        let completed = automatic_step(&config, &state, true).unwrap();
+        let r = completed.recommended.as_ref().unwrap();
+        assert_eq!(r.inbox_relays[..fixed.len()], fixed[..]);
+        assert_eq!(r.inbox_relays.len(), fixed.len() + 1);
+        assert_eq!(r.inbox_relays.last().unwrap(), "wss://c0.example");
+        let base = config.recommended.as_ref().unwrap();
+        assert_eq!(r.b2_relays, base.b2_relays);
+        assert_eq!(r.dm_relays, base.dm_relays);
+        assert_eq!(r.server_relays, base.server_relays);
+        assert_eq!(r.directory_relays, base.directory_relays);
+        // Kept for the next run; when the use leaves automatic, back to the settings.
+        let kept = automatic::Added::load(&state).unwrap();
+        assert_eq!(kept.lists["inbox-relays"], ["wss://c0.example"]);
+        config.catalogue.automatic.clear();
+        assert!(automatic_step(&config, &state, true).is_none());
     }
 
     /// E52: seeds down: the catalogue step ends within its time limit, without an error,

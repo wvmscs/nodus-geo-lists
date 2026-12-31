@@ -173,6 +173,33 @@ meilleurs candidats de `directory-relays` qui reçoivent cet essai, une fois par
 Un relais pas encore essayé est affiché « not verified », après ceux qui ont réussi.
 L'essai ne tourne qu'avec `geo-lists run` (jamais avec `--no-push`).
 
+### Choix automatique
+
+`[catalogue] automatic` (vide par défaut) nomme les usages dont geo-lists complète lui-même
+la liste signée. Tous les nœuds en mode `recommended` suivent ces listes, donc le
+changement est lent et limité :
+
+- Les relais de `[recommended]` sont toujours gardés, en tête et dans leur ordre. Le
+  programme ajoute seulement des relais après eux, jusqu'à `automatic_size` relais en
+  tout (8).
+- Seul un candidat qui a réussi l'essai réel de son usage est ajouté : une durée de garde
+  mesurée (plus de 0 pour `inbox-relays` et `server-relays`), ou l'essai d'annuaire pour
+  `directory-relays`.
+- Un relais ajouté reste tant qu'il remplit les exigences, même si un meilleur apparaît.
+  Il part quand il ne les remplit plus, ou après 3 tests de suite sans réponse.
+- Au plus un relais est ajouté et un retiré, pour chaque liste et chaque passage.
+- Chaque changement est écrit dans le journal avec sa raison
+  (`automatic: inbox-relays: added wss://… (best candidate, keeps 172800 s)`).
+- `automatic` accepte `b2-relays`, `inbox-relays`, `directory-relays` et
+  `server-relays`. Tout autre nom est une erreur de réglage, `dm-relays` et les listes
+  geohash compris. Un usage dont l'essai réel est à 0 (`measure`, ou `directory_test`
+  pour `directory-relays`) est aussi une erreur de réglage.
+- Quand un usage quitte `automatic`, sa liste revient aux relais de `[recommended]` au
+  passage suivant.
+
+À activer seulement après une vérification à la main des candidats
+(`geo-lists candidates <usage>`).
+
 ## Surveillance NIP-66
 
 Avec `[monitor] enabled = true`, la dernière étape d'un passage publie les verdicts sur
@@ -246,6 +273,7 @@ changement du fichier.
 Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
 copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
 `health.json` (dernier verdict de chaque relais), `catalogue.json` (catalogue de relais),
+`automatic.json` (relais ajoutés par le choix automatique),
 `monitor-state.json` (dernière annonce,
 profil et liste de relais du surveillant, et date acceptée par chaque relais de
 `[monitor] relays` pour chaque événement), `retention-state.json` (témoins de

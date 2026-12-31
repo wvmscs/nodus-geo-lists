@@ -46,6 +46,7 @@ It never reaches a list or a relay without Tor.
 - `~/.config/b2/geo-lists.env`: Tokens and keys, mode 600.
 - `~/.local/state/geo-lists/`: Working files: lists, verdicts, files sent, Tor state. Only the last state is kept.
 - `~/.local/state/geo-lists/catalogue.json`: The catalogue of relays (`[catalogue]`).
+- `~/.local/state/geo-lists/automatic.json`: The relays added to the lists of `[catalogue] automatic`.
 - `~/.local/state/geo-lists/monitor-state.json`: What each relay of `[monitor] relays` accepted.
 - `~/.local/state/geo-lists/retention-state.json`: Witnesses of the retention time in progress, with their measure keys.
 - `~/.local/state/geo-lists/geo-lists.prom`: State of the last run, for the supervision: date of the last run and of the last success, result of each check, relays read, published and removed, outcome of the last run, relays by last verdict, retention times measured.
