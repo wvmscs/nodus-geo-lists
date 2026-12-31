@@ -39,6 +39,57 @@ pub struct Config {
     pub retention: Retention,
     #[serde(default)]
     pub monitor: Monitor,
+    #[serde(default)]
+    pub catalogue: Catalogue,
+}
+
+/// The catalogue of relays (`catalogue.rs`): the relays known beyond the lists of the
+/// apps, for the uses other than geohash.
+#[derive(Debug, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Catalogue {
+    /// Find and test relays beyond the lists of the apps.
+    pub enabled: bool,
+    /// Relays where the kind 10002 and 30166 events are read, through Tor.
+    pub seeds: Vec<String>,
+    /// Every relay of the catalogue is tested once in this many days.
+    pub rotation_days: u32,
+    /// The tests of the catalogue stop after this many seconds.
+    pub limit_secs: u64,
+    /// Candidates of each use whose retention time is measured. 0: none.
+    pub measure: usize,
+    /// Candidates for directory-relays that get the directory test (kind 10050). 0: none.
+    pub directory_test: usize,
+    /// Uses whose signed list is completed automatically. Empty: the administrator
+    /// chooses.
+    pub automatic: Vec<String>,
+    /// Relays of an automatic list, at most, those of `[recommended]` included.
+    pub automatic_size: usize,
+}
+
+/// The seeds of the catalogue: they answered kinds 10002 and 30166 on 2026-12-30.
+pub const SEEDS: [&str; 6] = [
+    "wss://relay001.nodusretis.org",
+    "wss://relay002.nodusretis.org",
+    "wss://purplepag.es",
+    "wss://indexer.coracle.social",
+    "wss://relay.nostr.watch",
+    "wss://monitorlizard.nostr1.com",
+];
+
+impl Default for Catalogue {
+    fn default() -> Self {
+        Catalogue {
+            enabled: false,
+            seeds: SEEDS.iter().map(|s| (*s).to_owned()).collect(),
+            rotation_days: 30,
+            limit_secs: 900,
+            measure: 0,
+            directory_test: 0,
+            automatic: Vec::new(),
+            automatic_size: 8,
+        }
+    }
 }
 
 /// The NIP-66 monitor (`monitor.rs`): the verdicts published on Nostr.
@@ -309,6 +360,20 @@ impl Config {
                 bail!("source {}: https:// address expected", s.name);
             }
         }
+        if c.catalogue.rotation_days == 0 {
+            bail!("[catalogue] rotation_days must be at least 1");
+        }
+        if let Some(r) = c
+            .catalogue
+            .seeds
+            .iter()
+            .find(|r| geohash_relays::census::relay_url(r).is_none())
+        {
+            bail!("[catalogue] seeds: {r} is not a public ws:// or wss:// address");
+        }
+        if c.catalogue.enabled && c.catalogue.seeds.is_empty() {
+            bail!("[catalogue] enabled = true needs at least one seed");
+        }
         if c.monitor.events_per_sec == 0 {
             bail!("[monitor] events_per_sec must be at least 1");
         }
@@ -408,6 +473,15 @@ impl Config {
         );
         one("monitor", "name", self.monitor.name.clone());
         one("monitor", "about", self.monitor.about.clone());
+        let k = &self.catalogue;
+        one("catalogue", "enabled", k.enabled.to_string());
+        one("catalogue", "seeds", format!("{:?}", k.seeds));
+        one("catalogue", "rotation_days", k.rotation_days.to_string());
+        one("catalogue", "limit_secs", k.limit_secs.to_string());
+        one("catalogue", "measure", k.measure.to_string());
+        one("catalogue", "directory_test", k.directory_test.to_string());
+        one("catalogue", "automatic", format!("{:?}", k.automatic));
+        one("catalogue", "automatic_size", k.automatic_size.to_string());
         if let Some(r) = &self.recommended {
             one("recommended", "directory", r.directory.clone());
             one(
@@ -574,6 +648,12 @@ mod tests {
         // E37: the monitor is off unless the administrator turns it on.
         assert!(!c.monitor.enabled);
         assert!(!Config::parse("").unwrap().monitor.enabled);
+        // E51: the catalogue too, with its measures at 0 and no automatic list.
+        let k = &c.catalogue;
+        assert!(!k.enabled);
+        assert_eq!((k.measure, k.directory_test), (0, 0));
+        assert!(k.automatic.is_empty());
+        assert_eq!((k.rotation_days, k.automatic_size), (30, 8));
     }
 
     #[test]
@@ -664,7 +744,8 @@ mod tests {
             ("public_key = \"032b", "public_key = \"zz2b"),
             ("events_per_sec = 1", "events_per_sec = 0"),
             ("relays = []", "relays = [\"ws://x\"]"),
-            ("enabled = false\n", "enabled = true\n"),
+            ("rotation_days = 30", "rotation_days = 0"),
+            ("\"wss://purplepag.es\"", "\"wss://localhost\""),
         ];
         for (from, to) in bad {
             assert!(example.contains(from), "{from}");

@@ -33,6 +33,8 @@ pub struct State {
     pub summary: Option<crate::status::Summary>,
     /// The monitor step; `None` when the monitor is off.
     pub monitor: Option<crate::monitor::Report>,
+    /// The catalogue; `None` when it is off or failed.
+    pub catalogue: Option<crate::catalogue::Figures>,
 }
 
 fn escape(v: &str) -> String {
@@ -129,6 +131,28 @@ impl State {
                 metric(name, help, "gauge", lines);
             }
         }
+        if let Some(c) = &self.catalogue {
+            metric(
+                "geo_lists_catalogue_relays",
+                "Relays of the catalogue, by last verdict: usable, refused, unknown (no answer), untested.",
+                "gauge",
+                c.relays
+                    .iter()
+                    .map(|(s, n)| format!("{{state=\"{s}\"}} {n}"))
+                    .collect(),
+            );
+            if !c.candidates.is_empty() {
+                metric(
+                    "geo_lists_catalogue_candidates",
+                    "Candidates of the catalogue for each use.",
+                    "gauge",
+                    c.candidates
+                        .iter()
+                        .map(|(u, n)| format!("{{use=\"{u}\"}} {n}"))
+                        .collect(),
+                );
+            }
+        }
         if let Some(m) = &self.monitor {
             metric(
                 "geo_lists_monitor_events",
@@ -209,6 +233,7 @@ mod tests {
             ok: true,
             summary: Some(crate::status::Summary::default()),
             monitor: None,
+            catalogue: None,
         };
         ok.write(d.path()).unwrap();
         let text = std::fs::read_to_string(d.path().join(FILE)).unwrap();

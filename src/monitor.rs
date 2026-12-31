@@ -80,6 +80,25 @@ impl<'a> Tested<'a> {
     }
 }
 
+impl<'a> Tested<'a> {
+    /// A relay of the catalogue, once tested.
+    pub fn of_entry(
+        url: &'a str,
+        e: &'a crate::catalogue::Entry,
+        rotation_days: u32,
+    ) -> Option<Self> {
+        Some(Tested {
+            url,
+            checked_at: e.checked_at?,
+            state: &e.state,
+            requirements: e.requirements.as_ref(),
+            nips: e.nips.as_deref(),
+            write_test: e.write_test,
+            rotation_days,
+        })
+    }
+}
+
 /// An RFC 3339 date as Unix seconds.
 pub fn unix(date: &str) -> Option<i64> {
     time::OffsetDateTime::parse(date, &time::format_description::well_known::Rfc3339)

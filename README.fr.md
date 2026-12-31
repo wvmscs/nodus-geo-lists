@@ -95,6 +95,40 @@ classe sans valeur, est absent ; les mêmes octets tant que rien ne change) : fo
 dans `<state>/published/`. Mettre `[retention] publish` à vrai seulement après une
 release de B2 dont `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)` accepte l'entrée.
 
+## Catalogue de relais
+
+geo-lists sert deux besoins. Les listes geohash restent en phase avec les applis bitchat :
+elles ne viennent que des listes des applis. Les autres usages (relais entre nœuds B2,
+boîtes de messages privés, annuaires de boîtes, serveurs permanents) gagnent à connaître
+beaucoup plus de relais. Avec `[catalogue] enabled = true`, chaque passage tient aussi un
+catalogue de relais pour eux, dans `<state>/catalogue.json`. Coupé par défaut.
+
+| Source | Ce qu'elle apporte |
+| --- | --- |
+| Les listes geohash et `[recommended]` | Les relais déjà connus. |
+| Listes de relais des utilisateurs (kind 10002, NIP-65) | Les relais que les utilisateurs nomment, avec le nombre de listes qui nomment chacun. |
+| Rapports des surveillants (kind 30166, NIP-66) | Les relais que les autres surveillants signalent. |
+
+- Les kinds 10002 et 30166 sont lus sur `[catalogue] seeds`, par Tor. Une source donne une
+  adresse, jamais un verdict : chaque relais est testé avant d'être un candidat.
+- Les adresses viennent d'inconnus. Les adresses locales et privées, un nom d'utilisateur
+  dans l'adresse, et les adresses de plus de 256 octets sont refusés. Seuls les 50
+  premiers relais d'une liste sont gardés. Le catalogue garde 20 000 relais au plus.
+- Les relais des listes geohash gardent leur propre test et sa rotation (7 jours), et sont
+  testés d'abord ; le catalogue recopie leurs verdicts. Les autres relais sont testés une
+  fois en `[catalogue] rotation_days` jours (30), dans `limit_secs` : environ 110 par
+  passage pour 3 300 relais. Après 3 tests de suite sans réponse, un relais n'est testé
+  qu'une fois en 90 jours.
+- Pour chaque relais : ses sources, les dates de découverte, du dernier test et de la
+  dernière réponse, son verdict, et de son document NIP-11 les NIP, le logiciel et sa
+  version, `auth`, `payment`, `writes`, `pow` et la taille des messages.
+- Un relais qu'aucune source n'a nommé depuis 90 jours, et qui ne répond pas, quitte le
+  catalogue.
+- Le catalogue ne change jamais `ios.csv`, `android.csv`, `manifest.json` ni les listes
+  signées. Une panne ou la limite de temps du catalogue n'arrête jamais les listes.
+- Avec le surveillant activé, les verdicts du catalogue sont aussi publiés, avec la
+  rotation du catalogue.
+
 ## Surveillance NIP-66
 
 Avec `[monitor] enabled = true`, la dernière étape d'un passage publie les verdicts sur
@@ -166,7 +200,8 @@ changement du fichier.
 
 Dans `[paths] state` (par défaut `~/.local/state/geo-lists`), écrites une fois par jour :
 copie valide de chaque liste amont (`upstream/`), `state.json`, `union.csv`,
-`health.json` (dernier verdict de chaque relais), `monitor-state.json` (dernière annonce,
+`health.json` (dernier verdict de chaque relais), `catalogue.json` (catalogue de relais),
+`monitor-state.json` (dernière annonce,
 profil et liste de relais du surveillant, et date acceptée par chaque relais de
 `[monitor] relays` pour chaque événement), `retention-state.json` (témoins de
 durée de garde en cours, avec leurs clés de mesure), `published/` (fichiers envoyés,
@@ -188,7 +223,7 @@ sont décrites dans [README.md](README.md) (section Metrics) : version et commit
 dernier passage et du dernier succès, résultat de chaque contrôle, relais lus, publiés et
 retirés, relais qui ont accepté les listes signées, résultat du dernier passage, relais de
 l'union par verdict (dont les relais pas encore testés), durées de garde connues et nulles
-par classe, témoins en cours, événements du surveillant acceptés, refusés et en attente,
+par classe, témoins en cours, relais du catalogue par verdict, événements du surveillant acceptés, refusés et en attente,
 relais du surveillant atteints. La supervision alerte quand le dernier succès a plus de 26
 heures, quand le dernier passage a échoué, ou quand un contrôle est à 0.
 

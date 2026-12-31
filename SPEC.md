@@ -65,6 +65,15 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E48 | The monitor key is not the key of the lists, and is never printed. | Tests: the key of the lists is refused as monitor key; `keygen`, `keygen --monitor` and `settings` never print a secret. |
 | E49 | Everything goes through Tor. | Test E12, unchanged: no new feature of the network library. |
 | E50 | `monitor-state.json` does not grow. | Test: a run with the same verdicts gives the same file; a relay removed from the lists leaves it. |
+| E51 | The catalogue never changes the geohash lists nor the signed lists (`dm-relays` included). | Test: the same inputs, with and without a full catalogue, give the same bytes in `published/` and `published-lists/`. The settings: catalogue off, measures at 0, `automatic` empty. |
+| E52 | A failure or the time limit of the catalogue never stops the lists. | Test: seeds down: the step ends within its limit, without an error, and writes only `catalogue.json`. |
+| E53 | The geohash relays keep their rotation and are tested first; the catalogue copies their verdicts. | Tests: 3,300 relays: the plan of the catalogue has 110 relays and no geohash relay; the verdicts of `health.json` are copied. |
+| E54 | A source never makes a relay usable. | Test: a relay of a kind 30166 report stays `untested` until its own test. |
+| E55 | A hostile address is refused. | Test: `localhost`, private addresses, a user name in the address, 300 bytes: none enters. |
+| E56 | One author cannot fill the catalogue. | Test: a list of 10,000 relays: only the first 50 are kept; the newest list of an author counts. |
+| E57 | Discovery goes through Tor, without the feature `census` of the network library. | Test E12, unchanged. |
+| E59 | A relay without an answer is tested less often, then again when it answers. | Test: 3 failures: next test after 90 days; one answer: the normal rotation. |
+| E60 | The catalogue does not grow without limit. | Test: a second run with the same sources gives the same file; a relay without a source for 90 days and without an answer leaves. |
 
 ## State file
 

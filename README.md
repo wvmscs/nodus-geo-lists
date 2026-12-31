@@ -122,6 +122,39 @@ read. The file is written at each run, in `<state>/published/`. Set `[retention]
 to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`
 accepts the entry.
 
+## Catalogue of relays
+
+geo-lists serves two needs. The geohash lists stay in phase with the bitchat apps: they
+come only from the lists of the apps. The other uses (relays between B2 nodes, inboxes,
+directories of inboxes, permanent servers) gain from knowing many more relays. With
+`[catalogue] enabled = true`, each run also keeps a catalogue of relays for them, in
+`<state>/catalogue.json`. Off by default.
+
+| Source | What it brings |
+| --- | --- |
+| The geohash lists and `[recommended]` | The relays already known. |
+| Relay lists of users (kind 10002, NIP-65) | The relays that users name, with the number of lists that name each. |
+| Reports of monitors (kind 30166, NIP-66) | The relays that other monitors report. |
+
+- The kinds 10002 and 30166 are read on `[catalogue] seeds`, through Tor. A source gives an
+  address, never a verdict: every relay is tested before it is a candidate.
+- The addresses come from strangers. Local and private addresses, a user name in the
+  address, and addresses longer than 256 bytes are refused. Only the first 50 relays of one
+  relay list are kept. The catalogue holds 20,000 relays at most.
+- The relays of the geohash lists keep their own test and its rotation (7 days), and are
+  tested first; the catalogue copies their verdicts. The other relays are tested once in
+  `[catalogue] rotation_days` days (30), within `limit_secs`: about 110 a run for 3,300
+  relays. After 3 tests in a row without an answer, a relay is tested once in 90 days.
+- For each relay: its sources, the dates of discovery, of the last test and of the last
+  answer, its verdict, and from its NIP-11 document the NIPs, the software and its
+  version, `auth`, `payment`, `writes`, `pow` and the message size.
+- A relay that no source named for 90 days, and that does not answer, leaves the
+  catalogue.
+- The catalogue never changes `ios.csv`, `android.csv`, `manifest.json` nor the signed
+  lists. A failure or the time limit of the catalogue never stops the lists.
+- With the monitor on, the verdicts of the catalogue are published too, with the rotation
+  of the catalogue.
+
 ## NIP-66 monitor
 
 With `[monitor] enabled = true`, the last step of a run publishes the verdicts on Nostr,
@@ -193,6 +226,7 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
+| `catalogue.json` | The catalogue of relays (section « Catalogue of relays »). | Each run with the catalogue on. |
 | `monitor-state.json` | The last announcement, profile and relay list of the monitor, and the date that each relay of `[monitor] relays` accepted for each event. A relay gone from the lists leaves it. | Each run with the monitor on. |
 | `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | During each run: when the witnesses are written, then at each point read. A run that stops keeps its witnesses. |
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
@@ -226,6 +260,7 @@ reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 | `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
 | `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |
 | `geo_lists_retention_witnesses` | Witnesses of the retention time that still follow points. |
+| `geo_lists_catalogue_relays{state}` | Relays of the catalogue, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested`. Absent when the catalogue is off. |
 | `geo_lists_monitor_events{outcome}` | Events of the monitor in the last run: `accepted`, `refused`, `waiting` (for the next run). Absent when the monitor is off. |
 | `geo_lists_monitor_relays`, `geo_lists_monitor_relays_reached` | Relays of `[monitor] relays`, and those that answered or had nothing to receive. 0 reached: the monitor failed (the journal says why). Absent when the monitor is off. |
 

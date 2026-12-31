@@ -19,6 +19,7 @@
 //! After step 2, the scan also measures how long the relays keep an event of each class
 //! (`retention.rs`): `retention.json`, written at step 3.
 
+mod catalogue;
 mod checks;
 mod config;
 mod github;
@@ -355,13 +356,7 @@ async fn check(
         .verdicts
         .iter()
         .map(|(url, v)| {
-            let state = if !v.usable() {
-                "refused"
-            } else if v.probed || prober.nip11_of(url).is_some() {
-                "usable"
-            } else {
-                "unknown"
-            };
+            let state = verdict_state(v, prober.nip11_of(url).is_some());
             let describe = |f: &geohash_relays::a6::Finding| format!("{} {f:?}", f.requirement());
             let (lat, lon) = place.get(url.as_str()).copied().unwrap_or_default();
             let found = probe::found(
@@ -402,6 +397,118 @@ async fn check(
         union.len() - report.relays.len()
     );
     Ok(accepted)
+}
+
+/// The state of a relay after its test: `refused`, `usable`, or `unknown` (no NIP-11
+/// document and no probe result).
+fn verdict_state(v: &geohash_relays::a6::Verdict, has_document: bool) -> &'static str {
+    if !v.usable() {
+        "refused"
+    } else if v.probed || has_document {
+        "usable"
+    } else {
+        "unknown"
+    }
+}
+
+/// The relays of the union of the geohash lists (normalised).
+fn union_urls(state: &Path) -> Result<std::collections::BTreeSet<String>> {
+    let csv = read_opt(&state.join(lists::UNION))?.unwrap_or_default();
+    Ok(RelayDirectory::parse(&csv, Platform::Ios)
+        .relays()
+        .iter()
+        .map(|r| r.url.clone())
+        .collect())
+}
+
+/// Every relay of `[recommended]` (normalised).
+fn recommended_urls(config: &Config) -> std::collections::BTreeSet<String> {
+    let Some(r) = &config.recommended else {
+        return Default::default();
+    };
+    [
+        &r.b2_relays,
+        &r.dm_relays,
+        &r.server_relays,
+        &r.inbox_relays,
+        &r.directory_relays,
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(|u| geohash_relays::directory::normalize_url(u))
+    .collect()
+}
+
+/// The catalogue step (`catalogue.rs`): reads the seeds, then tests 1/`rotation_days` of
+/// the relays outside the geohash lists, within `limit_secs`. It writes only
+/// `catalogue.json`. `push`: the write test (`[check] probe`) is allowed.
+async fn catalogue_step(
+    config: &Config,
+    state: &Path,
+    tor: Arc<dyn Connector>,
+    push: bool,
+) -> Result<catalogue::Figures> {
+    let k = &config.catalogue;
+    let now = time::OffsetDateTime::now_utc().unix_timestamp();
+    let started = std::time::Instant::now();
+    let budget = Duration::from_secs(k.limit_secs);
+    let mut cat = catalogue::Catalogue::load(state)?;
+    let geohash = union_urls(state)?;
+    let known: std::collections::BTreeSet<String> =
+        geohash.union(&recommended_urls(config)).cloned().collect();
+    let found = catalogue::discover(
+        &k.seeds,
+        tor.clone(),
+        (budget / 3).min(Duration::from_secs(300)),
+    )
+    .await;
+    println!(
+        "catalogue: {} of {} seed(s) answered: {} relays named by relay lists, {} by reports",
+        found.seeds_answered,
+        k.seeds.len(),
+        found.named.len(),
+        found.reported.len()
+    );
+    cat.add(&found, &known, &geohash, now);
+    if let Some(h) = read_health(state)? {
+        cat.copy_health(&h);
+    }
+    let batch = cat.plan(k.rotation_days, now);
+    let left = budget.saturating_sub(started.elapsed());
+    println!(
+        "catalogue: testing {} of {} relays through Tor (1/{})",
+        batch.len(),
+        cat.relays.len(),
+        k.rotation_days
+    );
+    if !batch.is_empty() && !left.is_zero() {
+        let probe::Run {
+            prober,
+            complete,
+            documents,
+        } = probe::run(batch, tor, config.check.probe && push, left).await;
+        if !complete {
+            println!("catalogue: time limit reached: relays without an answer are marked unknown");
+        }
+        for (url, v) in &prober.qualification().verdicts {
+            let nip11 = prober.nip11_of(url);
+            let found = probe::found(v, nip11, documents.get(url).map(String::as_str));
+            let length = nip11.and_then(|n| n.max_message_length);
+            cat.record(url, verdict_state(v, nip11.is_some()), found, length, now);
+        }
+    }
+    cat.prune(now);
+    cat.save(state)?;
+    let figures = catalogue::Figures::of(&cat);
+    println!(
+        "catalogue: {} relays: usable {}, refused {}, no answer {}, not tested yet {}",
+        cat.relays.len(),
+        cat.count("usable"),
+        cat.count("refused"),
+        cat.count("unknown"),
+        cat.count("untested")
+    );
+    Ok(figures)
 }
 
 /// The relays of the recommended lists, with the classes measured on each.
@@ -856,6 +963,13 @@ async fn run_steps(
     let read = fetch(config, state, tor.as_ref()).await?;
     let tor_for_relays = tor.clone();
     let checked = check(config, state, tor.clone()).await?;
+    // The catalogue writes only catalogue.json: its failure never stops the lists.
+    if config.catalogue.enabled {
+        match catalogue_step(config, state, tor.clone(), push).await {
+            Ok(f) => report.catalogue = Some(f),
+            Err(e) => eprintln!("catalogue: {e:#}"),
+        }
+    }
     // A test run (`--no-push`) writes nothing on the relays. A failed measure leaves the
     // witnesses of the previous runs as they were.
     if push {
@@ -917,17 +1031,35 @@ async fn publish_verdicts(
     let key = monitor::secret(settings)?;
     let health = read_health(state)?;
     let days = config.check.rotation_days;
-    let tested: Vec<monitor::Tested> = health
+    let mut tested: Vec<monitor::Tested> = health
         .iter()
         .flat_map(|h| h.relays.iter())
         .filter_map(|h| monitor::Tested::of_health(h, days))
         .collect();
+    // The catalogue's own verdicts (the geohash relays are already in health.json).
+    let cat = if config.catalogue.enabled {
+        Some(catalogue::Catalogue::load(state)?)
+    } else {
+        None
+    };
+    let cat_days = config.catalogue.rotation_days;
+    tested.extend(
+        cat.iter()
+            .flat_map(|c| c.relays.iter())
+            .filter(|(_, e)| !e.geohash)
+            .filter_map(|(url, e)| monitor::Tested::of_entry(url, e, cat_days)),
+    );
+    let longest = if cat.is_some() {
+        days.max(cat_days)
+    } else {
+        days
+    };
     let now = time::OffsetDateTime::now_utc().unix_timestamp();
     let step = monitor::Step {
         settings: &config.monitor,
         key: &key,
         dir: state,
-        frequency: i64::from(days) * 86_400,
+        frequency: i64::from(longest) * 86_400,
         probe: config.check.probe,
         now,
     };
@@ -1297,6 +1429,75 @@ mod tests {
                 "{name:?}: run the tests with GEO_LISTS_WRITE_FIXTURES=1"
             );
         }
+    }
+
+    /// E51: the catalogue never changes the geohash lists nor the signed lists: the same
+    /// inputs, with and without a full catalogue, give the same bytes.
+    #[test]
+    fn the_catalogue_never_changes_the_lists() {
+        let (d, settings, _) = account();
+        let state = d.path().join("state");
+        let upstream = state.join(UPSTREAM);
+        std::fs::create_dir_all(&upstream).unwrap();
+        let built_in = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/data");
+        for f in ["ios.csv", "android.csv"] {
+            std::fs::copy(built_in.join(f), upstream.join(f)).unwrap();
+        }
+        let config = Config::load(&settings).unwrap();
+        publish(&config, &settings, &state).unwrap();
+        let files = |dir: &Path| -> Vec<(String, String)> {
+            let mut out: Vec<(String, String)> = std::fs::read_dir(dir)
+                .unwrap()
+                .map(|e| e.unwrap().path())
+                .map(|p| {
+                    let name = p.file_name().unwrap().to_string_lossy().into_owned();
+                    (name, std::fs::read_to_string(&p).unwrap())
+                })
+                .collect();
+            out.sort();
+            out
+        };
+        let before = (files(&state.join(PUBLISHED)), files(&state.join(SIGNED)));
+        let mut cat = catalogue::Catalogue::default();
+        let found = catalogue::Discovered {
+            named: (0..100)
+                .map(|i| (format!("wss://c{i}.example"), 5))
+                .collect(),
+            ..Default::default()
+        };
+        cat.add(&found, &Default::default(), &Default::default(), 1);
+        for url in cat.relays.keys().cloned().collect::<Vec<_>>() {
+            cat.record(&url, "usable", probe::Found::default(), Some(1 << 20), 1);
+        }
+        cat.save(&state).unwrap();
+        publish(&config, &settings, &state).unwrap();
+        let after = (files(&state.join(PUBLISHED)), files(&state.join(SIGNED)));
+        assert_eq!(before, after);
+        assert!(before.0.iter().any(|(n, _)| n == "ios.csv"));
+        assert!(before.1.iter().any(|(n, _)| n == "dm-relays.json"));
+    }
+
+    /// E52: seeds down: the catalogue step ends within its time limit, without an error,
+    /// and changes nothing but `catalogue.json`.
+    #[tokio::test]
+    async fn seeds_down_never_stop_the_lists() {
+        let (d, settings, _) = account();
+        let mut config = Config::load(&settings).unwrap();
+        config.catalogue.enabled = true;
+        config.catalogue.limit_secs = 6;
+        let state = d.path().join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let tor: Arc<dyn Connector> = Arc::new(Socks5::new("[::1]:9".parse().unwrap()));
+        let started = std::time::Instant::now();
+        let f = catalogue_step(&config, &state, tor, true).await.unwrap();
+        assert!(started.elapsed() < Duration::from_secs(30));
+        let names: Vec<_> = std::fs::read_dir(&state)
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(names, [catalogue::FILE]);
+        // The relays of [recommended] are in the catalogue; no answer, so none usable.
+        assert!(f.relays.contains(&("usable", 0)));
     }
 
     /// E47, E48: without the monitor key, the monitor step fails and says so, and the run

@@ -65,6 +65,15 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E48 | La clé du surveillant n'est pas la clé des listes, et n'est jamais affichée. | Tests : la clé des listes est refusée comme clé du surveillant ; `keygen`, `keygen --monitor` et `settings` n'affichent jamais un secret. |
 | E49 | Tout passe par Tor. | Test E12, inchangé : aucune nouvelle fonction de la bibliothèque réseau. |
 | E50 | `monitor-state.json` ne grossit pas. | Test : un passage avec les mêmes verdicts donne le même fichier ; un relais retiré des listes en sort. |
+| E51 | Le catalogue ne change jamais les listes geohash ni les listes signées (`dm-relays` compris). | Test : les mêmes entrées, avec et sans catalogue plein, donnent les mêmes octets dans `published/` et `published-lists/`. Les réglages : catalogue coupé, mesures à 0, `automatic` vide. |
+| E52 | Une panne ou la limite de temps du catalogue n'arrête jamais les listes. | Test : relais d'amorce hors service : l'étape finit dans sa limite, sans erreur, et n'écrit que `catalogue.json`. |
+| E53 | Les relais geohash gardent leur rotation et sont testés d'abord ; le catalogue recopie leurs verdicts. | Tests : 3 300 relais : le plan du catalogue a 110 relais et aucun relais geohash ; les verdicts de `health.json` sont recopiés. |
+| E54 | Une source ne rend jamais un relais utilisable. | Test : un relais d'un rapport kind 30166 reste `untested` jusqu'à son propre test. |
+| E55 | Une adresse hostile est refusée. | Test : `localhost`, adresses privées, nom d'utilisateur dans l'adresse, 300 octets : aucune n'entre. |
+| E56 | Un auteur seul ne peut pas remplir le catalogue. | Test : une liste de 10 000 relais : seuls les 50 premiers sont gardés ; la liste la plus récente d'un auteur compte. |
+| E57 | La découverte passe par Tor, sans la fonction `census` de la bibliothèque réseau. | Test E12, inchangé. |
+| E59 | Un relais sans réponse est testé moins souvent, puis à nouveau quand il répond. | Test : 3 échecs : test suivant après 90 jours ; une réponse : la rotation normale. |
+| E60 | Le catalogue ne grossit pas sans limite. | Test : un second passage avec les mêmes sources donne le même fichier ; un relais sans source depuis 90 jours et sans réponse sort. |
 
 ## Fichier d'état
 

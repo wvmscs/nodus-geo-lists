@@ -78,6 +78,31 @@
 #name = "geo-lists"
 #about = "Tests Nostr relays through Tor."
 
+[catalogue]
+# Find and test relays beyond the lists of the apps, for the uses other than geohash
+# (relays between B2 nodes, inboxes, directories, permanent servers). The addresses come
+# from the relay lists of users (kind 10002) and from the reports of monitors (kind 30166),
+# read on the seeds through Tor. Each relay is tested before it is a candidate. The
+# geohash lists and dm-relays never change because of the catalogue.
+#enabled = false
+# Relays where the kind 10002 and 30166 events are read, through Tor.
+#seeds = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org", "wss://purplepag.es", "wss://indexer.coracle.social", "wss://relay.nostr.watch", "wss://monitorlizard.nostr1.com"]
+# Every relay of the catalogue is tested once in this many days.
+#rotation_days = 30
+# The tests of the catalogue stop after this many seconds.
+#limit_secs = 900
+# Candidates of each use whose retention time is measured (events written on the relays
+# of other people). 0: none.
+#measure = 0
+# Candidates for directory-relays that get the directory test (a kind 10050 event written
+# on the relays of other people). 0: none.
+#directory_test = 0
+# Uses whose signed list is completed automatically, for example ["inbox-relays"]. Empty:
+# the administrator chooses.
+#automatic = []
+# Relays of an automatic list, at most, those of [recommended] included.
+#automatic_size = 8
+
 [recommended]
 # The lists the project recommends to every B2 node, signed with the key of the lists
 # (B2_LISTS_SECRET= in the token file, written by `geo-lists keygen`). A node follows a
