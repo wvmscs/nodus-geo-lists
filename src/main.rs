@@ -388,6 +388,7 @@ async fn check(
                 requirements: found.requirements,
                 nips: found.nips,
                 write_test: found.write_test,
+                max_message_length: prober.nip11_of(url).and_then(|n| n.max_message_length),
             }
         })
         .collect();

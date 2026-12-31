@@ -433,6 +433,7 @@ impl Catalogue {
                 e.requirements = h.requirements.clone();
                 e.nips = h.nips.clone();
                 e.write_test = h.write_test;
+                e.max_message_length = h.max_message_length;
             }
         }
     }
@@ -718,12 +719,15 @@ mod tests {
                 checked_at: "2026-12-31T05:10:00Z".into(),
                 state: "usable".into(),
                 nips: Some(vec![1, 42]),
+                max_message_length: Some(128 * 1024),
                 ..Default::default()
             }],
         };
         c.copy_health(&health);
         let e = &c.relays["wss://g.example"];
         assert_eq!(e.state, "usable");
+        // The message size of the NIP-11 document: b2-relays can take the relay.
+        assert_eq!(e.max_message_length, Some(128 * 1024));
         assert!(e.geohash);
         assert_eq!(e.nips.as_deref(), Some(&[1, 42][..]));
         // No answer: one failure for each new test, not for each run.

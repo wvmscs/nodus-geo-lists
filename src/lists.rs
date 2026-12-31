@@ -236,6 +236,10 @@ pub struct RelayHealth {
     /// The write test (kind 20000), when one was made: passed or failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_test: Option<bool>,
+    /// The largest message the NIP-11 document accepts, in bytes; absent when it does not
+    /// say, and in a file written before 0.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_message_length: Option<u64>,
 }
 
 impl Health {
