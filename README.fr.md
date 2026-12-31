@@ -138,8 +138,8 @@ catalogue de relais pour eux, dans `<state>/catalogue.json`. Coupé par défaut.
 | `directory-relays` | Pas de paiement, pas d'écriture restreinte, lecture sans AUTH, essai d'annuaire réussi | Nombre de listes de relais qui nomment le relais |
 | `server-relays` | NIP-29 | Durée de garde `nip29` |
 
-- Un relais n'est candidat qu'après son propre test. Une taille de message que le
-  document NIP-11 ne donne pas n'est pas une raison d'écarter un relais. À égalité : plus
+- Un relais n'est candidat qu'après son propre test. Un relais dont le document
+  NIP-11 ne donne pas la taille des messages n'est pas candidat de `b2-relays`. À égalité : plus
   de listes de relais d'abord, puis l'adresse.
 - `geo-lists candidates <usage>` affiche les candidats, le meilleur d'abord. Avec
   `--why`, il affiche aussi les relais écartés, avec la raison. Il lit seulement les

@@ -164,8 +164,8 @@ directories of inboxes, permanent servers) gain from knowing many more relays. W
 | `directory-relays` | No payment, no restricted writes, reading without AUTH, directory test passed | Number of relay lists that name the relay |
 | `server-relays` | NIP-29 | Retention `nip29` |
 
-- A relay is a candidate only after its own test. A message size that the NIP-11
-  document does not give is not a reason to leave a relay out. Ties: more relay lists
+- A relay is a candidate only after its own test. A relay whose NIP-11 document
+  does not give its message size is not a candidate of `b2-relays`. Ties: more relay lists
   first, then the address.
 - `geo-lists candidates <use>` prints the candidates, best first. With `--why`, it also
   prints the relays left out, with the reason. It reads the working files only and changes

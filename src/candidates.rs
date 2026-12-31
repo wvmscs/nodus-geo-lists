@@ -10,8 +10,8 @@
 //! | `directory-relays` | No payment, no restricted writes, reading without AUTH, directory test passed | Number of relay lists that name the relay |
 //! | `server-relays` | NIP-29 | Retention `nip29` |
 //!
-//! A message size that the NIP-11 document does not give is not a reason to leave a relay
-//! out. A relay of `directory-relays` without a directory test yet is « not verified », after
+//! A relay whose NIP-11 document does not give its message size is not a candidate of
+//! `b2-relays`. A relay of `directory-relays` without a directory test yet is « not verified », after
 //! those that passed. Ties: more relay lists first, then the address.
 //!
 //! The directory test writes on the relays of other people: a kind 10050 event with a
@@ -117,10 +117,11 @@ pub fn reason(use_: &str, e: &Entry) -> Option<&'static str> {
         return Some("writes restricted");
     }
     match use_ {
-        "b2-relays" => e
-            .max_message_length
-            .is_some_and(|m| m < MIN_MESSAGE)
-            .then_some("messages under 64 KiB"),
+        "b2-relays" => match e.max_message_length {
+            None => Some("message size not declared"),
+            Some(m) if m < MIN_MESSAGE => Some("messages under 64 KiB"),
+            Some(_) => None,
+        },
         "inbox-relays" => (!nip(42)).then_some("no NIP-42"),
         "directory-relays" => {
             if r.auth {
@@ -450,10 +451,12 @@ mod tests {
         add("wss://auth", auth);
         let mut a = entry("usable", &[1, 42], free());
         a.lists = 3;
+        a.max_message_length = Some(MIN_MESSAGE);
         add("wss://a", a);
         let mut b = entry("usable", &[1, 42], free());
         b.lists = 5;
         b.write_test = Some(true);
+        b.max_message_length = Some(128 * 1024);
         add("wss://b", b);
         let mut refused = entry("usable", &[1], free());
         refused.directory = Some(DirectoryTest {
@@ -481,13 +484,7 @@ mod tests {
             |u: &str| -> Vec<String> { of(u, &cat, &store).0.into_iter().map(|c| c.url).collect() };
         assert_eq!(
             urls("b2-relays"),
-            [
-                "wss://b",
-                "wss://auth",
-                "wss://a",
-                "wss://no10050",
-                "wss://passed"
-            ]
+            ["wss://b", "wss://a"]
         );
         assert_eq!(urls("inbox-relays"), ["wss://a", "wss://auth", "wss://b"]);
         assert_eq!(
@@ -506,6 +503,7 @@ mod tests {
         assert_eq!(why["wss://no10050"], "directory test: kind 10050 refused");
         let (_, left) = of("b2-relays", &cat, &store);
         assert!(left.contains(&("wss://small".into(), "messages under 64 KiB")));
+        assert!(left.contains(&("wss://passed".into(), "message size not declared")));
     }
 
     /// E61: `measure` limits the relays measured; 0: none.
@@ -513,8 +511,9 @@ mod tests {
     fn measure_covers_at_most_measure_candidates() {
         let mut cat = Catalogue::default();
         for i in 0..30 {
-            cat.relays
-                .insert(format!("wss://r{i:02}"), entry("usable", &[42, 29], free()));
+            let mut e = entry("usable", &[42, 29], free());
+            e.max_message_length = Some(MIN_MESSAGE);
+            cat.relays.insert(format!("wss://r{i:02}"), e);
         }
         let store = Store::default();
         assert!(to_measure(&cat, &store, 0).is_empty());
