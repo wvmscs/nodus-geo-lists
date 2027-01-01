@@ -914,11 +914,7 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
     let mut changed = false;
     // A list no longer published (left empty) leaves the folder: only the files of this
     // run stay.
-    let keep: Vec<String> = recommended::lists(r)
-        .iter()
-        .map(|(n, _)| format!("{n}.json"))
-        .chain([recommended::GEOHASH_FILE.to_owned()])
-        .collect();
+    let keep = recommended::file_names(r);
     for entry in std::fs::read_dir(&out).with_context(|| out.display().to_string())? {
         let path = entry?.path();
         let name = path
@@ -940,6 +936,12 @@ fn sign(config: &Config, settings: &Path, state: &Path, manifest: &str) -> Resul
         } else {
             recommended::relay_set(&key, name, relays, previous.as_deref(), now)?
         };
+        changed |= write_if_changed(&file, &event)?;
+    }
+    if !r.call_servers.is_empty() {
+        let file = out.join(format!("{}.json", recommended::CALL));
+        let previous = read_opt(&file)?;
+        let event = recommended::call_list(&key, &r.call_servers, previous.as_deref(), now)?;
         changed |= write_if_changed(&file, &event)?;
     }
     let p = &config.publish;
@@ -970,11 +972,7 @@ fn signed_files(config: &Config, state: &Path) -> Result<Vec<(String, String)>> 
     };
     let out = state.join(SIGNED);
     let mut files = Vec::new();
-    for name in recommended::lists(r)
-        .into_iter()
-        .map(|(n, _)| format!("{n}.json"))
-        .chain([recommended::GEOHASH_FILE.to_owned()])
-    {
+    for name in recommended::file_names(r) {
         if let Some(t) = read_opt(&out.join(&name))? {
             files.push((name, t));
         }
@@ -1516,8 +1514,12 @@ mod tests {
     use super::*;
     use geohash_relays_net::nostr::Event;
 
+    /// The call servers of the tests.
+    const CALL_SERVERS: &str =
+        r#"call_servers = [["https://call.example.org:4443", "https://relay.example.org/auth"]]"#;
+
     /// An account with the template settings, its `public_key` replaced by the key of a
-    /// new secret, kept in the token file.
+    /// new secret, kept in the token file. The example of the call servers is used.
     fn account() -> (tempfile::TempDir, PathBuf, String) {
         let d = tempfile::tempdir().unwrap();
         let settings = d.path().join("geo-lists.toml");
@@ -1526,6 +1528,10 @@ mod tests {
         let text: String = config::EXAMPLE
             .lines()
             .filter(|l| !l.starts_with("public_key = "))
+            .map(|l| match l {
+                "#call_servers = []" => CALL_SERVERS.to_owned(),
+                _ => l.to_owned(),
+            })
             .map(|l| format!("{l}\n"))
             .collect();
         std::fs::write(&settings, text).unwrap();
@@ -1560,6 +1566,7 @@ mod tests {
             [
                 "b2-relays.json",
                 "blossom-servers.json",
+                "call-servers.json",
                 "dm-relays.json",
                 "geohash.json",
                 "inbox-relays.json",
@@ -1954,6 +1961,6 @@ mod tests {
         let config = Config::load(&settings).unwrap();
         assert!(sign(&config, &settings, &state, "{}").unwrap());
         assert!(!state.join(SIGNED).join("dm-relays.json").exists());
-        assert_eq!(std::fs::read_dir(state.join(SIGNED)).unwrap().count(), 5);
+        assert_eq!(std::fs::read_dir(state.join(SIGNED)).unwrap().count(), 6);
     }
 }

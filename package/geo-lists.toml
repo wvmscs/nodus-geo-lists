@@ -137,3 +137,7 @@ blossom_servers = ["https://blossom001.nodusretis.org", "https://nostr.download"
 # order: the link of each channel, made by an admin of its server (`b2 server link`),
 # with the server's name and the channel added (`&name=<server>&channel=<channel>`).
 proposed_channels = []
+# Call servers of the group calls, in order: for each server, the address of its MoQ
+# router, then the address of its access service (both https://). Empty: not published.
+# Example: call_servers = [["https://call.example.org:4443", "https://relay.example.org/auth"]]
+#call_servers = []

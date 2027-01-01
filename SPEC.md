@@ -80,6 +80,7 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E63 | Without `automatic`, no signed list changes because of the catalogue. | Test: a catalogue full of good candidates, `automatic = []`: the settings as they are, no `automatic.json`; E51 gives the same bytes. |
 | E64 | An automatic list follows the rules of « Automatic choice » of the README. | Tests: relays of the settings kept first, size limit, candidate not verified, better candidate ignored, removal after 3 failures, one change a run, a relay that the settings now name, return to the settings. |
 | E65 | A wrong value of `automatic` is refused when the settings are read. | Test: `dm-relays`, `ios`, `geohash`, and `inbox-relays` with `measure = 0`, `directory-relays` with `directory_test = 0`: a clear error each time. |
+| E66 | `[recommended] call_servers` gives `call-servers.json`: a « MoQ server list » of Nests (kind 10112), one `server` tag per server (MoQ router, then access service), in order, signed again only when it changes. Empty: no file. An address that is not `https://` is refused. | Tests: the tags and the kind; the same event when nothing changed; a `wss://` address and an address with a space refused; the reference file `tests/signed/call-servers.json`, read by the nodes. |
 
 ## State file
 

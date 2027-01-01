@@ -80,6 +80,7 @@ Version de référence en anglais : [SPEC.md](SPEC.md).
 | E63 | Sans `automatic`, aucune liste signée ne change à cause du catalogue. | Test : un catalogue plein de bons candidats, `automatic = []` : les réglages tels quels, pas de `automatic.json` ; E51 donne les mêmes octets. |
 | E64 | Une liste automatique suit les règles de « Choix automatique » du README. | Tests : relais des réglages gardés en tête, limite de taille, candidat non vérifié, meilleur candidat ignoré, retrait après 3 échecs, un changement par passage, un relais que les réglages nomment maintenant, retour aux réglages. |
 | E65 | Une mauvaise valeur de `automatic` est refusée à la lecture des réglages. | Test : `dm-relays`, `ios`, `geohash`, et `inbox-relays` avec `measure = 0`, `directory-relays` avec `directory_test = 0` : une erreur claire à chaque fois. |
+| E66 | `[recommended] call_servers` donne `call-servers.json` : une « MoQ server list » de Nests (kind 10112), une étiquette `server` par serveur (routeur MoQ, puis service d'accès), dans l'ordre, signée à nouveau seulement quand elle change. Vide : pas de fichier. Une adresse qui n'est pas `https://` est refusée. | Tests : les étiquettes et le kind ; le même événement quand rien n'a changé ; une adresse `wss://` et une adresse avec une espace refusées ; le fichier de référence `tests/signed/call-servers.json`, lu par les nœuds. |
 
 ## Fichier d'état
 
