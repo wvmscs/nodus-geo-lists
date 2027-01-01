@@ -31,6 +31,10 @@ pub struct State {
     pub ok: bool,
     /// The figures of the working files (`status.rs`).
     pub summary: Option<crate::status::Summary>,
+    /// The monitor step; `None` when the monitor is off.
+    pub monitor: Option<crate::monitor::Report>,
+    /// The catalogue; `None` when it is off or failed.
+    pub catalogue: Option<crate::catalogue::Figures>,
 }
 
 fn escape(v: &str) -> String {
@@ -127,6 +131,52 @@ impl State {
                 metric(name, help, "gauge", lines);
             }
         }
+        if let Some(c) = &self.catalogue {
+            metric(
+                "geo_lists_catalogue_relays",
+                "Relays of the catalogue, by last verdict: usable, refused, unknown (no answer), untested.",
+                "gauge",
+                c.relays
+                    .iter()
+                    .map(|(s, n)| format!("{{state=\"{s}\"}} {n}"))
+                    .collect(),
+            );
+            if !c.candidates.is_empty() {
+                metric(
+                    "geo_lists_catalogue_candidates",
+                    "Candidates of the catalogue for each use.",
+                    "gauge",
+                    c.candidates
+                        .iter()
+                        .map(|(u, n)| format!("{{use=\"{u}\"}} {n}"))
+                        .collect(),
+                );
+            }
+        }
+        if let Some(m) = &self.monitor {
+            metric(
+                "geo_lists_monitor_events",
+                "Events of the NIP-66 monitor in the last run: accepted, refused, waiting.",
+                "gauge",
+                vec![
+                    format!("{{outcome=\"accepted\"}} {}", m.accepted),
+                    format!("{{outcome=\"refused\"}} {}", m.refused),
+                    format!("{{outcome=\"waiting\"}} {}", m.waiting),
+                ],
+            );
+            metric(
+                "geo_lists_monitor_relays",
+                "Relays that receive the events of the monitor.",
+                "gauge",
+                vec![format!(" {}", m.relays)],
+            );
+            metric(
+                "geo_lists_monitor_relays_reached",
+                "Relays of the monitor that answered, or that had nothing to receive.",
+                "gauge",
+                vec![format!(" {}", m.reached)],
+            );
+        }
         if let Some((accepted, total)) = self.relays_accepted {
             metric(
                 "geo_lists_relays_accepted",
@@ -182,9 +232,24 @@ mod tests {
             relays_accepted: Some((2, 2)),
             ok: true,
             summary: Some(crate::status::Summary::default()),
+            monitor: None,
+            catalogue: None,
         };
         ok.write(d.path()).unwrap();
         let text = std::fs::read_to_string(d.path().join(FILE)).unwrap();
+        // E37: no metric of the monitor when it is off.
+        assert!(!text.contains("geo_lists_monitor"));
+        let mut on = ok.clone();
+        on.monitor = Some(crate::monitor::Report {
+            accepted: 3,
+            refused: 1,
+            waiting: 2,
+            relays: 2,
+            reached: 1,
+        });
+        let t = on.text();
+        assert!(t.contains("geo_lists_monitor_events{outcome=\"waiting\"} 2\n"));
+        assert!(t.contains("geo_lists_monitor_relays_reached 1\n"));
         assert!(text.contains("geo_lists_last_success_timestamp_seconds 100\n"));
         assert!(text.contains("geo_lists_check_ok{check=\"tor\"} 1\n"));
         assert!(text.contains("geo_lists_removed_relays{source=\"ios\"} 10\n"));

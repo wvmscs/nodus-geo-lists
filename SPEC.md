@@ -51,6 +51,35 @@ French version: [SPEC.fr.md](SPEC.fr.md).
 | E34 | A point is read at its age, never before; its value is the point. A point passed over does not lower the value. `retention-state.json` is readable by its account only (mode 600). | Test |
 | E35 | `geo-lists status` and `geo-lists.prom` give the same figures: relays of the union by last verdict, retention times known and 0 by class, witnesses in progress, outcome of the last run. `status` reads the working files only. | Tests |
 | E36 | The witnesses are saved in `retention-state.json` when they are written, then at each point read: a run that stops keeps them. One run at a time: a run holds a lock on `running.txt`, which the kernel releases when its process ends, and a run does not start while the lock is held; `geo-lists status` gives the run in progress, or the run that stopped before its end. | Tests |
+| E37 | Without `[monitor] enabled = true`, nothing changes: no key asked, no event, no metric. | Test: `enabled` is false in the template and by default; no metric of the monitor when it is off. Reading: `run_steps` calls the monitor step only when it is on. |
+| E38 | Each verdict gives its kind 30166 event, or none: `usable`, refused for AUTH, payment, restricted writes or proof of work (`R` tags), refused in the write test (`k` = `!20000`): an event. A certificate or a redirection refused, no answer, an address with a path: no event. | Test, one case for each row, with and without a write test |
+| E39 | `d` has one form for one server, with a final `/`. | Test: `host`, `wss://HOST`, `host:443` and `host/` give `wss://host/`; `host:7447` keeps its port; a path gives no event. |
+| E40 | Another reader understands the events. | Test: `a2::Report::parse` of geohash-relays gives back the relay, the requirements and the kinds; the signature is valid. |
+| E41 | `created_at` is the time of the test, also when the event is sent again later. | Test: a refused send, then a second run: same `created_at`. |
+| E42 | `k` and the checks `open`, `read` and `write` appear only with a write test. | Test: `probe = false` gives none of them. |
+| E43 | The requirements come from the data, not from the text of `refusals`. A `health.json` of 0.6.2 is readable. | Test: a file of 0.6.2 loads, and gives no event. |
+| E44 | Kinds 0, 10166 and 10002 are signed again only when they change, content included. | Test: two runs give the same events; a new `about` gives a new kind 0 only. |
+| E45 | At most `events_per_sec` events a second to one relay. | Test with a simulated relay: the arrival times. |
+| E46 | A refusal does not stop the next events. `rate-limited:` or no answer stops the relay for this run. | Test with a simulated relay, for each answer |
+| E47 | A failure of the monitor never stops the lists. The run stays `ok`; the journal and the metrics show the failure. | Test: without the key, the step gives 0 relay reached and no error. |
+| E48 | The monitor key is not the key of the lists, and is never printed. | Tests: the key of the lists is refused as monitor key; `keygen`, `keygen --monitor` and `settings` never print a secret. |
+| E49 | Everything goes through Tor. | Test E12, unchanged: no new feature of the network library. |
+| E50 | `monitor-state.json` does not grow. | Test: a run with the same verdicts gives the same file; a relay removed from the lists leaves it. |
+| E51 | The catalogue never changes the geohash lists nor the signed lists (`dm-relays` included). | Test: the same inputs, with and without a full catalogue, give the same bytes in `published/` and `published-lists/`. The settings: catalogue off, measures at 0, `automatic` empty. |
+| E52 | A failure or the time limit of the catalogue never stops the lists. | Test: seeds down: the step ends within its limit, without an error, and writes only `catalogue.json`. |
+| E53 | The geohash relays keep their rotation and are tested first; the catalogue copies their verdicts. | Tests: 3,300 relays: the plan of the catalogue has 110 relays and no geohash relay; the verdicts of `health.json` are copied. |
+| E54 | A source never makes a relay usable. | Test: a relay of a kind 30166 report stays `untested` until its own test. |
+| E55 | A hostile address is refused. | Test: `localhost`, private addresses, a user name in the address, 300 bytes: none enters. |
+| E56 | One author cannot fill the catalogue. | Test: a list of 10,000 relays: only the first 50 are kept; the newest list of an author counts; the kind 30166 reports of one author give 50 relays at most. A full catalogue still takes the relays of the lists. |
+| E57 | Discovery goes through Tor, without the feature `census` of the network library. | Test E12, unchanged. |
+| E58 | `candidates` applies the table « Candidates for each use » of the README. | Tests: one relay for each reason to be left out, and the order of the others; the command prints the candidates, then with `--why` the relays left out and their reason. |
+| E59 | A relay without an answer is tested less often, then again when it answers. | Tests: 3 failures: next test after 90 days; one answer: the normal rotation; a relay that the time limit kept from a test gets no verdict and no failure. |
+| E60 | The catalogue does not grow without limit. | Test: a second run with the same sources gives the same file; a relay without a source for 90 days and without an answer leaves. |
+| E61 | The retention measure covers at most `measure` candidates of each use (20 at most). These relays are not in `retention.json`. | Tests: 30 candidates, `measure = 20`: 20 relays; `measure = 0`: none, so no event written for the catalogue; a candidate measured is not in `retention.json` until a list names it; `measure = 21` is a settings error. |
+| E62 | The directory test gives the result of the table « Directory test » of the README, on at most `directory_test` candidates, and asks for the deletion of its event. | Test: one simulated relay for each row of the table. The reading is a new connection that never answers AUTH. The deletion request has the key of the event. `directory_test = 0`: no relay tested. A result, « Unknown » included, waits for the next rotation. |
+| E63 | Without `automatic`, no signed list changes because of the catalogue. | Test: a catalogue full of good candidates, `automatic = []`: the settings as they are, no `automatic.json`; E51 gives the same bytes. |
+| E64 | An automatic list follows the rules of « Automatic choice » of the README. | Tests: relays of the settings kept first, size limit, candidate not verified, better candidate ignored, removal after 3 failures, one change a run, a relay that the settings now name, return to the settings. |
+| E65 | A wrong value of `automatic` is refused when the settings are read. | Test: `dm-relays`, `ios`, `geohash`, and `inbox-relays` with `measure = 0`, `directory-relays` with `directory_test = 0`: a clear error each time. |
 
 ## State file
 

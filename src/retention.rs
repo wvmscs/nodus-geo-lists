@@ -285,6 +285,9 @@ pub struct RelayState {
     pub group_created: bool,
     #[serde(default)]
     pub witnesses: Vec<Witness>,
+    /// The relay is measured only for the catalogue: it is not in `retention.json`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub catalogue_only: bool,
 }
 
 impl RelayState {
@@ -394,6 +397,9 @@ pub struct Plan<'a> {
     pub checked: &'a BTreeMap<String, u32>,
     /// The relays of the recommended lists, with their classes.
     pub recommended: &'a BTreeMap<String, BTreeSet<Class>>,
+    /// The candidates of the catalogue to measure, with their classes (`[catalogue]
+    /// measure`). They follow their rotation, like the recommended relays.
+    pub catalogue: &'a BTreeMap<String, BTreeSet<Class>>,
     /// Every relay is measured once in this many days.
     pub rotation_days: u32,
 }
@@ -410,10 +416,26 @@ impl Plan<'_> {
                 .or_default()
                 .extend([Class::Ephemeral, Class::GiftWrap]);
         }
-        for (url, classes) in self.recommended {
+        for (url, classes) in self.recommended.iter().chain(self.catalogue) {
             all.entry(url.clone()).or_default().extend(classes);
         }
         store.relays.retain(|url, _| all.contains_key(url));
+        for url in all.keys() {
+            let only = !self.geohash.contains(url) && !self.recommended.contains_key(url);
+            match store.relays.get_mut(url) {
+                Some(s) => s.catalogue_only = only,
+                None if only => {
+                    store.relays.insert(
+                        url.clone(),
+                        RelayState {
+                            catalogue_only: true,
+                            ..RelayState::default()
+                        },
+                    );
+                }
+                None => {}
+            }
+        }
         let period = i64::from(self.rotation_days) * DAY - MARGIN;
         all.into_iter()
             .filter_map(|(url, classes)| {
@@ -422,7 +444,8 @@ impl Plan<'_> {
                 // also in the geohash lists: the scan may not test it for days, or A6 may
                 // refuse it.
                 let by_scan = self.geohash.contains(&url) && self.checked.contains_key(&url);
-                let by_rotation = self.recommended.contains_key(&url)
+                let by_rotation = (self.recommended.contains_key(&url)
+                    || self.catalogue.contains_key(&url))
                     && state
                         .and_then(|s| s.last_write)
                         .is_none_or(|t| now - t >= period);
@@ -993,6 +1016,7 @@ impl Report {
         let relays = store
             .relays
             .iter()
+            .filter(|(_, s)| !s.catalogue_only)
             .filter_map(|(url, s)| {
                 Some(RelayReport {
                     url: url.clone(),
@@ -1661,6 +1685,7 @@ mod tests {
             geohash: &geohash,
             checked: &checked,
             recommended: &recommended,
+            catalogue: &BTreeMap::new(),
             rotation_days: 7,
         };
         let t = plan.targets(&mut store, START);
@@ -1694,6 +1719,7 @@ mod tests {
             geohash: &geohash,
             checked: &checked,
             recommended: &recommended,
+            catalogue: &BTreeMap::new(),
             rotation_days: 7,
         };
         let t = plan.targets(&mut store, START);
@@ -1723,6 +1749,41 @@ mod tests {
         let t = plan.targets(&mut store, START);
         assert!(t[0].write, "tested by the scan: written again");
         assert_eq!(t[0].pow, 8);
+    }
+
+    /// E61: a candidate of the catalogue is measured on its rotation, and stays out of
+    /// `retention.json`; when a list names it, it goes in.
+    #[test]
+    fn catalogue_candidates_are_measured_but_not_published() {
+        let url = "wss://c.example".to_owned();
+        let none: BTreeSet<String> = BTreeSet::new();
+        let checked: BTreeMap<String, u32> = BTreeMap::new();
+        let catalogue: BTreeMap<String, BTreeSet<Class>> =
+            [(url.clone(), [Class::GiftWrap].into())].into();
+        let mut store = Store::default();
+        let plan = Plan {
+            geohash: &none,
+            checked: &checked,
+            recommended: &BTreeMap::new(),
+            catalogue: &catalogue,
+            rotation_days: 30,
+        };
+        let t = plan.targets(&mut store, START);
+        assert_eq!(t.len(), 1);
+        assert!(t[0].write);
+        assert_eq!(t[0].classes, [Class::GiftWrap].into());
+        let s = store.relays.get_mut(&url).unwrap();
+        assert!(s.catalogue_only);
+        s.measured_at = Some(START);
+        assert!(Report::of(&store, None, "now").relays.is_empty());
+        let recommended: BTreeMap<String, BTreeSet<Class>> =
+            [(url.clone(), [Class::GiftWrap].into())].into();
+        let plan = Plan {
+            recommended: &recommended,
+            ..plan
+        };
+        plan.targets(&mut store, START);
+        assert_eq!(Report::of(&store, None, "now").relays.len(), 1);
     }
 
     /// The connections of a run, against a relay on the loopback address that asks for

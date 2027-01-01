@@ -68,6 +68,17 @@ choisir la sienne. Après un changement de l'heure du passage :
 
 ## Mettre à jour
 
+Ce qui change avec la version 0.7.0 :
+
+| Élément | Changement | Action |
+| --- | --- | --- |
+| Le programme et le manuel | Remplacés. Nouvelle commande `geo-lists candidates <usage>`. | Étape 2 |
+| `geo-lists.toml` : `[monitor]` | Nouveau, coupé par défaut : publie les verdicts sur Nostr (NIP-66). | Aucune. Pour l'activer : section « Surveillant NIP-66 et catalogue ». |
+| `geo-lists.toml` : `[catalogue]` | Nouveau, coupé par défaut : un catalogue de relais au-delà des listes des applis. `measure`, `directory_test` à 0 et `automatic` vide : rien n'est écrit sur les relais d'autres personnes et aucune liste signée ne change. | Aucune. Pour l'activer : section « Surveillant NIP-66 et catalogue ». |
+| `geo-lists.env` | Nouvelle ligne `B2_MONITOR_SECRET=`, seulement avec le surveillant activé. | Aucune |
+| Fichiers de travail | Nouveaux, seulement avec ces sections activées : `catalogue.json`, `monitor-state.json`, `automatic.json`. | Aucune |
+| `geo-lists.prom` | Nouvelles mesures, seulement avec ces sections activées. | Aucune |
+
 Ce qui change avec la version 0.6.2 :
 
 | Élément | Changement | Action |
@@ -104,6 +115,19 @@ Puis : étape 1, étape 2, `~/.local/bin/geo-lists setup` (il garde les réglage
 la clé et les fichiers de travail, et redémarre le service quand tous les contrôles
 passent), puis `~/.local/bin/geo-lists check`. Pour un passage tout de suite :
 `systemctl --user start geo-lists-now`.
+
+## Surveillant NIP-66 et catalogue
+
+Les deux sont coupés après la mise à jour. Activez-les dans cet ordre, une section à la
+fois. Chaque changement est lu au passage suivant.
+
+| Étape | Commande | Résultat |
+| --- | --- | --- |
+| 1. Clé du surveillant | `~/.local/bin/geo-lists keygen --monitor` | Il écrit `B2_MONITOR_SECRET=` dans `~/.config/b2/geo-lists.env` et affiche la clé publique du surveillant. Ce n'est pas la clé des listes. |
+| 2. Surveillant | Dans `~/.config/b2/geo-lists.toml`, section `[monitor]` : `enabled = true` et `relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]` | Après le passage suivant, `journalctl --user -u geo-lists` montre une ligne `monitor:`. |
+| 3. Catalogue | Section `[catalogue]` : `enabled = true` | Après le passage suivant, `~/.local/bin/geo-lists candidates inbox-relays --why` liste les candidats et les relais écartés. |
+| 4. Mesures | Section `[catalogue]` : `measure = 20`, puis `directory_test = 20` | Elles écrivent des événements sur les relais d'autres personnes. Relisez `geo-lists candidates <usage>` après une rotation (30 jours). |
+| 5. Choix automatique | Section `[catalogue]` : `automatic = ["inbox-relays"]`, seulement après une vérification à la main des candidats | Chaque changement d'une liste est une ligne `automatic:` dans le journal. Retour aux réglages : `automatic = []`. |
 
 ## Clé des listes
 

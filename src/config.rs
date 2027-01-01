@@ -17,7 +17,7 @@ use serde::Deserialize;
 /// The settings written by `geo-lists setup` when there are none yet.
 pub const EXAMPLE: &str = include_str!("../package/geo-lists.toml");
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     #[serde(default = "default_sources")]
@@ -37,11 +37,91 @@ pub struct Config {
     pub recommended: Option<Recommended>,
     #[serde(default)]
     pub retention: Retention,
+    #[serde(default)]
+    pub monitor: Monitor,
+    #[serde(default)]
+    pub catalogue: Catalogue,
+}
+
+/// The catalogue of relays (`catalogue.rs`): the relays known beyond the lists of the
+/// apps, for the uses other than geohash.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Catalogue {
+    /// Find and test relays beyond the lists of the apps.
+    pub enabled: bool,
+    /// Relays where the kind 10002 and 30166 events are read, through Tor.
+    pub seeds: Vec<String>,
+    /// Every relay of the catalogue is tested once in this many days.
+    pub rotation_days: u32,
+    /// The tests of the catalogue stop after this many seconds.
+    pub limit_secs: u64,
+    /// Candidates of each use whose retention time is measured. 0: none.
+    pub measure: usize,
+    /// Candidates for directory-relays that get the directory test (kind 10050). 0: none.
+    pub directory_test: usize,
+    /// Uses whose signed list is completed automatically. Empty: the administrator
+    /// chooses.
+    pub automatic: Vec<String>,
+    /// Relays of an automatic list, at most, those of `[recommended]` included.
+    pub automatic_size: usize,
+}
+
+/// The seeds of the catalogue: they answered kinds 10002 and 30166 on 2026-12-30.
+pub const SEEDS: [&str; 6] = [
+    "wss://relay001.nodusretis.org",
+    "wss://relay002.nodusretis.org",
+    "wss://purplepag.es",
+    "wss://indexer.coracle.social",
+    "wss://relay.nostr.watch",
+    "wss://monitorlizard.nostr1.com",
+];
+
+impl Default for Catalogue {
+    fn default() -> Self {
+        Catalogue {
+            enabled: false,
+            seeds: SEEDS.iter().map(|s| (*s).to_owned()).collect(),
+            rotation_days: 30,
+            limit_secs: 900,
+            measure: 0,
+            directory_test: 0,
+            automatic: Vec::new(),
+            automatic_size: 8,
+        }
+    }
+}
+
+/// The NIP-66 monitor (`monitor.rs`): the verdicts published on Nostr.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Monitor {
+    /// Publish the verdicts (kinds 30166, 10166, 0 and 10002).
+    pub enabled: bool,
+    /// Relays that receive the events, through Tor.
+    pub relays: Vec<String>,
+    /// Events sent per second to one relay, at most.
+    pub events_per_sec: u32,
+    /// The profile of the monitor key (kind 0).
+    pub name: String,
+    pub about: String,
+}
+
+impl Default for Monitor {
+    fn default() -> Self {
+        Monitor {
+            enabled: false,
+            relays: Vec::new(),
+            events_per_sec: 1,
+            name: "geo-lists".into(),
+            about: "Tests Nostr relays through Tor.".into(),
+        }
+    }
 }
 
 /// The retention time of the relays (`retention.rs`), measured by the scan and written
 /// to `retention.json` at each run.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Retention {
     /// The manifest names `retention.json`, and the file is sent with the lists.
@@ -51,7 +131,7 @@ pub struct Retention {
 /// The lists the project recommends (`recommended.rs`): relays of the link between B2
 /// nodes, of the private messages with the bitchat apps, of a new permanent server. A list
 /// left empty is not published (the nodes keep theirs).
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recommended {
     /// Folder of the publication repository where the signed lists go.
@@ -88,7 +168,7 @@ pub struct Recommended {
 }
 
 /// One list, as one app downloads it.
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// Name of the list, and of its file (`<name>.csv`).
@@ -98,14 +178,14 @@ pub struct Source {
     pub url: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
     /// SOCKS5 address of a Tor already running; absent: Tor inside the program (Arti).
     pub tor_socks: Option<SocketAddr>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Paths {
     /// Working files kept between runs, never published: the apps' lists as downloaded,
@@ -113,7 +193,7 @@ pub struct Paths {
     pub state: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Check {
     /// Also write a test event on every relay tested.
@@ -124,7 +204,7 @@ pub struct Check {
     pub limit_secs: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Publish {
     /// GitHub's API.
@@ -137,7 +217,7 @@ pub struct Publish {
     pub author_email: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Schedule {
     /// Time of the daily run, `HH:MM`, in UTC (`geo-lists serve`).
@@ -280,6 +360,62 @@ impl Config {
                 bail!("source {}: https:// address expected", s.name);
             }
         }
+        if c.catalogue.rotation_days == 0 {
+            bail!("[catalogue] rotation_days must be at least 1");
+        }
+        if let Some(r) = c
+            .catalogue
+            .seeds
+            .iter()
+            .find(|r| geohash_relays::census::relay_url(r).is_none())
+        {
+            bail!("[catalogue] seeds: {r} is not a public ws:// or wss:// address");
+        }
+        if c.catalogue.measure > 20 {
+            bail!("[catalogue] measure: 20 at most (events written on the relays of other people)");
+        }
+        for u in &c.catalogue.automatic {
+            if !crate::candidates::USES.contains(&u.as_str()) {
+                bail!(
+                    "[catalogue] automatic: {u} is not a use of the catalogue ({})",
+                    crate::candidates::USES.join(", ")
+                );
+            }
+            let test = if u == "directory-relays" {
+                ("directory_test", c.catalogue.directory_test)
+            } else {
+                ("measure", c.catalogue.measure)
+            };
+            if test.1 == 0 {
+                bail!(
+                    "[catalogue] automatic: {u} needs its real test: [catalogue] {} is 0",
+                    test.0
+                );
+            }
+        }
+        if !c.catalogue.automatic.is_empty() {
+            if !c.catalogue.enabled {
+                bail!("[catalogue] automatic needs [catalogue] enabled = true");
+            }
+            if c.recommended.is_none() {
+                bail!("[catalogue] automatic needs a [recommended] section");
+            }
+            if c.catalogue.automatic_size == 0 {
+                bail!("[catalogue] automatic_size must be at least 1");
+            }
+        }
+        if c.catalogue.enabled && c.catalogue.seeds.is_empty() {
+            bail!("[catalogue] enabled = true needs at least one seed");
+        }
+        if c.monitor.events_per_sec == 0 {
+            bail!("[monitor] events_per_sec must be at least 1");
+        }
+        if let Some(r) = c.monitor.relays.iter().find(|r| !r.starts_with("wss://")) {
+            bail!("[monitor] relays: {r} is not a wss:// address");
+        }
+        if c.monitor.enabled && c.monitor.relays.is_empty() {
+            bail!("[monitor] enabled = true needs at least one relay in [monitor] relays");
+        }
         if let Some(k) = c.recommended.as_ref().and_then(|r| r.public_key.as_deref()) {
             if k.len() != 64 || !k.chars().all(|ch| ch.is_ascii_hexdigit()) {
                 bail!("[recommended] public_key: 64 hex digits expected");
@@ -361,6 +497,24 @@ impl Config {
             self.schedule.daily_at_utc.clone(),
         );
         one("retention", "publish", self.retention.publish.to_string());
+        one("monitor", "enabled", self.monitor.enabled.to_string());
+        one("monitor", "relays", format!("{:?}", self.monitor.relays));
+        one(
+            "monitor",
+            "events_per_sec",
+            self.monitor.events_per_sec.to_string(),
+        );
+        one("monitor", "name", self.monitor.name.clone());
+        one("monitor", "about", self.monitor.about.clone());
+        let k = &self.catalogue;
+        one("catalogue", "enabled", k.enabled.to_string());
+        one("catalogue", "seeds", format!("{:?}", k.seeds));
+        one("catalogue", "rotation_days", k.rotation_days.to_string());
+        one("catalogue", "limit_secs", k.limit_secs.to_string());
+        one("catalogue", "measure", k.measure.to_string());
+        one("catalogue", "directory_test", k.directory_test.to_string());
+        one("catalogue", "automatic", format!("{:?}", k.automatic));
+        one("catalogue", "automatic_size", k.automatic_size.to_string());
         if let Some(r) = &self.recommended {
             one("recommended", "directory", r.directory.clone());
             one(
@@ -524,6 +678,15 @@ mod tests {
         let r = c.recommended.expect("the recommended lists");
         assert_eq!(r.directory, "lists");
         assert!(r.relays.iter().all(|u| u.starts_with("wss://")));
+        // E37: the monitor is off unless the administrator turns it on.
+        assert!(!c.monitor.enabled);
+        assert!(!Config::parse("").unwrap().monitor.enabled);
+        // E51: the catalogue too, with its measures at 0 and no automatic list.
+        let k = &c.catalogue;
+        assert!(!k.enabled);
+        assert_eq!((k.measure, k.directory_test), (0, 0));
+        assert!(k.automatic.is_empty());
+        assert_eq!((k.rotation_days, k.automatic_size), (30, 8));
     }
 
     #[test]
@@ -612,7 +775,43 @@ mod tests {
                 "repository = \"nodusretis-org\"",
             ),
             ("public_key = \"032b", "public_key = \"zz2b"),
+            ("events_per_sec = 1", "events_per_sec = 0"),
+            ("relays = []", "relays = [\"ws://x\"]"),
+            ("rotation_days = 30", "rotation_days = 0"),
+            ("\"wss://purplepag.es\"", "\"wss://localhost\""),
+            ("measure = 0", "measure = 21"),
         ];
+        // E65: a wrong value of automatic is refused when the settings are read.
+        let seeds = "\n# Relays where the kind 10002";
+        let on = example.replace(
+            &format!("enabled = false{seeds}"),
+            &format!("enabled = true{seeds}"),
+        );
+        assert_ne!(on, example, "catalogue on");
+        let with = |automatic: &str, measure: &str| {
+            on.replace("automatic = []", automatic)
+                .replace("measure = 0", measure)
+        };
+        for (automatic, measure, error) in [
+            ("automatic = [\"dm-relays\"]", "measure = 5", "not a use"),
+            ("automatic = [\"ios\"]", "measure = 5", "not a use"),
+            ("automatic = [\"geohash\"]", "measure = 5", "not a use"),
+            (
+                "automatic = [\"inbox-relays\"]",
+                "measure = 0",
+                "measure is 0",
+            ),
+            (
+                "automatic = [\"directory-relays\"]",
+                "measure = 5",
+                "directory_test is 0",
+            ),
+        ] {
+            let e = Config::parse(&with(automatic, measure)).unwrap_err();
+            assert!(format!("{e:#}").contains(error), "{automatic}: {e:#}");
+        }
+        let good = Config::parse(&with("automatic = [\"inbox-relays\"]", "measure = 5")).unwrap();
+        assert_eq!(good.catalogue.automatic, ["inbox-relays"]);
         for (from, to) in bad {
             assert!(example.contains(from), "{from}");
             assert!(Config::parse(&example.replace(from, to)).is_err(), "{to}");

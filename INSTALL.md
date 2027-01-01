@@ -64,6 +64,17 @@ own. After changing the time of the run: `systemctl --user restart geo-lists`.
 
 ## Updating
 
+What changes in version 0.7.0:
+
+| Item | Change | Action |
+| --- | --- | --- |
+| The program and the manual | Replaced. New command `geo-lists candidates <use>`. | Step 2 |
+| `geo-lists.toml`: `[monitor]` | New, off by default: publishes the verdicts on Nostr (NIP-66). | None. To turn it on: section « NIP-66 monitor and catalogue ». |
+| `geo-lists.toml`: `[catalogue]` | New, off by default: a catalogue of relays beyond the lists of the apps. `measure`, `directory_test` at 0 and `automatic` empty: nothing is written on the relays of other people and no signed list changes. | None. To turn it on: section « NIP-66 monitor and catalogue ». |
+| `geo-lists.env` | New line `B2_MONITOR_SECRET=`, only with the monitor on. | None |
+| Working files | New, only with these sections on: `catalogue.json`, `monitor-state.json`, `automatic.json`. | None |
+| `geo-lists.prom` | New metrics, only with these sections on. | None |
+
 What changes in version 0.6.2:
 
 | Item | Change | Action |
@@ -99,6 +110,19 @@ From a version older than 0.4.0, also add the line `[recommended] public_key` th
 Then: step 1, step 2, `~/.local/bin/geo-lists setup` (it keeps the settings, the token, the
 key and the working files, and starts the service again when every check passes), then
 `~/.local/bin/geo-lists check`. For one run now: `systemctl --user start geo-lists-now`.
+
+## NIP-66 monitor and catalogue
+
+Both are off after the update. Turn them on in this order, one section at a time. Each
+change is read at the next run.
+
+| Step | Command | Result |
+| --- | --- | --- |
+| 1. Monitor key | `~/.local/bin/geo-lists keygen --monitor` | It writes `B2_MONITOR_SECRET=` in `~/.config/b2/geo-lists.env` and prints the public key of the monitor. It is not the key of the lists. |
+| 2. Monitor | In `~/.config/b2/geo-lists.toml`, section `[monitor]`: `enabled = true` and `relays = ["wss://relay001.nodusretis.org", "wss://relay002.nodusretis.org"]` | After the next run, `journalctl --user -u geo-lists` shows a line `monitor:`. |
+| 3. Catalogue | Section `[catalogue]`: `enabled = true` | After the next run, `~/.local/bin/geo-lists candidates inbox-relays --why` lists the candidates and the relays left out. |
+| 4. Measures | Section `[catalogue]`: `measure = 20`, then `directory_test = 20` | These write events on the relays of other people. Read `geo-lists candidates <use>` again after a rotation (30 days). |
+| 5. Automatic choice | Section `[catalogue]`: `automatic = ["inbox-relays"]`, only after a check of the candidates by hand | Each change of a list is a line `automatic:` in the journal. Back to the settings: `automatic = []`. |
 
 ## Key of the lists
 

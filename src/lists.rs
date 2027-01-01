@@ -209,7 +209,7 @@ pub struct Health {
     pub relays: Vec<RelayHealth>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RelayHealth {
     pub url: String,
     /// The place the union gave it when it was checked: a relay that moved is checked
@@ -226,6 +226,20 @@ pub struct RelayHealth {
     pub refusals: Vec<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// The requirements as data (NIP-66 `R` tags): absent when the test found nothing
+    /// certain, and in a file written before 0.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requirements: Option<crate::probe::Requirements>,
+    /// The NIPs that the NIP-11 document declares; absent without a document.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nips: Option<Vec<u32>>,
+    /// The write test (kind 20000), when one was made: passed or failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_test: Option<bool>,
+    /// The largest message the NIP-11 document accepts, in bytes; absent when it does not
+    /// say, and in a file written before 0.7.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_message_length: Option<u64>,
 }
 
 impl Health {
@@ -326,6 +340,7 @@ mod tests {
             state: "usable".into(),
             refusals: vec![],
             warnings: vec![],
+            ..Default::default()
         }
     }
 

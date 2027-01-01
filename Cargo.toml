@@ -3,7 +3,7 @@
 
 [package]
 name = "geo-lists"
-version = "0.6.2"
+version = "0.7.0"
 edition = "2021"
 rust-version = "1.92"
 license = "GPL-3.0-or-later"
@@ -51,4 +51,4 @@ tempfile = "3"
 # A relay on the loopback address, for the test of the measure's connections.
 tokio-tungstenite = "0.26"
 futures-util = "0.3"
-tokio = { version = "1", features = ["net"] }
+tokio = { version = "1", features = ["net", "test-util"] }

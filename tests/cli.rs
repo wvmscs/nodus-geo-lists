@@ -71,6 +71,28 @@ fn no_command_prints_the_secret() {
     }
     let written = std::fs::read_to_string(&settings).unwrap();
     assert_eq!(written.matches("public_key = ").count(), 1, "{written}");
+    // E48: the key of the monitor is separate, and no output holds it.
+    let (ok, monitor) = run(home, &["keygen", "--monitor"]);
+    assert!(ok, "{monitor}");
+    let env = std::fs::read_to_string(home.join(".config/b2/geo-lists.env")).unwrap();
+    let monitor_secret = env
+        .lines()
+        .find_map(|l| l.strip_prefix("B2_MONITOR_SECRET="))
+        .unwrap()
+        .to_owned();
+    assert_eq!(monitor_secret.len(), 64);
+    assert_ne!(monitor_secret, secret);
+    assert_eq!(secret_of(home), secret, "the key of the lists stays");
+    let (ok, again) = run(home, &["keygen", "--monitor"]);
+    assert!(ok, "{again}");
+    let (_, settings_out) = run(home, &["settings"]);
+    for out in [&monitor, &again, &settings_out] {
+        assert!(
+            !out.contains(&monitor_secret),
+            "the secret is printed: {out}"
+        );
+        assert!(!out.contains(&secret), "the secret is printed: {out}");
+    }
 }
 
 /// E24: an update keeps the settings, the token file and the working files of the

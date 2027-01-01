@@ -122,6 +122,133 @@ read. The file is written at each run, in `<state>/published/`. Set `[retention]
 to true only after a release of B2 whose `scripts/mk_install/geo-lists-refresh.sh (wvmscs/nodus-retis)`
 accepts the entry.
 
+## Catalogue of relays
+
+geo-lists serves two needs. The geohash lists stay in phase with the bitchat apps: they
+come only from the lists of the apps. The other uses (relays between B2 nodes, inboxes,
+directories of inboxes, permanent servers) gain from knowing many more relays. With
+`[catalogue] enabled = true`, each run also keeps a catalogue of relays for them, in
+`<state>/catalogue.json`. Off by default.
+
+| Source | What it brings |
+| --- | --- |
+| The geohash lists and `[recommended]` | The relays already known. |
+| Relay lists of users (kind 10002, NIP-65) | The relays that users name, with the number of lists that name each. |
+| Reports of monitors (kind 30166, NIP-66) | The relays that other monitors report. |
+
+- The kinds 10002 and 30166 are read on `[catalogue] seeds`, through Tor. A source gives an
+  address, never a verdict: every relay is tested before it is a candidate.
+- The addresses come from strangers. Local and private addresses, a user name in the
+  address, and addresses longer than 256 bytes are refused. Only the first 50 relays of one
+  relay list, and 50 relays of the reports of one monitor, are kept. The catalogue holds
+  20,000 relays at most; the relays of the geohash lists and of `[recommended]` always
+  enter.
+- The relays of the geohash lists keep their own test and its rotation (7 days), and are
+  tested first; the catalogue copies their verdicts. The other relays are tested once in
+  `[catalogue] rotation_days` days (30), within `limit_secs`: about 110 a run for 3,300
+  relays. After 3 tests in a row without an answer, a relay is tested once in 90 days.
+- For each relay: its sources, the dates of discovery, of the last test and of the last
+  answer, its verdict, and from its NIP-11 document the NIPs, the software and its
+  version, `auth`, `payment`, `writes`, `pow` and the message size.
+- A relay that no source named for 90 days, and that does not answer, leaves the
+  catalogue.
+- The catalogue never changes `ios.csv`, `android.csv`, `manifest.json` nor the signed
+  lists. A failure or the time limit of the catalogue never stops the lists.
+- With the monitor on, the verdicts of the catalogue are published too, with the rotation
+  of the catalogue.
+
+### Candidates for each use
+
+| Use | Required | Sorted by |
+| --- | --- | --- |
+| `b2-relays` | No payment, no restricted writes, messages of 64 KiB or more | Ephemeral events accepted, then retention `ephemeral` |
+| `inbox-relays` | No payment, no restricted writes, NIP-42 | Retention `1059` |
+| `directory-relays` | No payment, no restricted writes, reading without AUTH, directory test passed | Number of relay lists that name the relay |
+| `server-relays` | NIP-29 | Retention `nip29` |
+
+- A relay is a candidate only after its own test. A relay whose NIP-11 document
+  does not give its message size is not a candidate of `b2-relays`. Ties: more relay lists
+  first, then the address.
+- `geo-lists candidates <use>` prints the candidates, best first. With `--why`, it also
+  prints the relays left out, with the reason. It reads the working files only and changes
+  no signed list.
+- `[catalogue] measure` (0 by default, 20 at most): the best candidates of each use get
+  the retention measure, on their rotation. It writes witnesses on the relays of other
+  people. These relays are not in `retention.json` while no list names them.
+
+### Directory test
+
+The NIP-11 document does not reliably say whether a relay takes kind 10050. Only a real
+test shows it. `[catalogue] directory_test` (0 by default) gives the number of the best
+candidates of `directory-relays` that get this test, once in each rotation, through Tor:
+
+1. Publish a kind 10050 event with a throwaway key.
+2. Wait 5 seconds. Read the event again on a new connection that never answers AUTH.
+3. Ask for its deletion (NIP-09, kind 5), signed by the same key. A relay can ignore
+   this request.
+
+| Answer of the relay | Result |
+| --- | --- |
+| Accepted, then read again | Passed |
+| Kind refused | Failed |
+| Accepted, but reading needs AUTH | Failed |
+| Accepted, but not found | Failed |
+| No connection or no answer | Unknown: tested again at the next rotation |
+
+A relay not tested yet is shown as « not verified », after those that passed. The test
+runs only with `geo-lists run` (never with `--no-push`).
+
+### Automatic choice
+
+`[catalogue] automatic` (empty by default) names the uses whose signed list geo-lists
+completes by itself. Every node in `recommended` mode follows these lists, so the change
+is slow and limited:
+
+- The relays of `[recommended]` are always kept, first and in their order. The program
+  only adds relays after them, up to `automatic_size` relays in all (8).
+- Only a candidate that passed the real test of its use is added: a retention time
+  measured (more than 0 for `inbox-relays` and `server-relays`), or the directory test
+  for `directory-relays`.
+- An added relay stays while it meets the requirements, even when a better one appears.
+  It leaves when it no longer meets them, or after 3 tests in a row without an answer.
+- At most one relay is added and one removed, for each list and each run.
+- Each change is written in the journal with its reason
+  (`automatic: inbox-relays: added wss://… (best candidate, keeps 172800 s)`).
+- `automatic` accepts `b2-relays`, `inbox-relays`, `directory-relays` and
+  `server-relays`. Any other name is a settings error, `dm-relays` and the geohash lists
+  included. A use whose real test is at 0 (`measure`, or `directory_test` for
+  `directory-relays`) is also a settings error.
+- When a use leaves `automatic`, its list returns to the relays of `[recommended]` at the
+  next run.
+
+Turn it on only after a check of the candidates by hand (`geo-lists candidates <use>`).
+
+## NIP-66 monitor
+
+With `[monitor] enabled = true`, the last step of a run publishes the verdicts on Nostr,
+as a relay monitor ([NIP-66](https://github.com/nostr-protocol/nips/blob/master/66.md)).
+Other Nostr clients and monitors can read them. Off by default.
+
+- One kind 30166 event for each relay tested in the run, when the verdict says something
+  certain. `d` is the address with a final `/`; `n` is `tor` or `clearnet`; `R` gives the
+  requirements `auth`, `payment`, `writes` and `pow` (`!` = not required); one `N` tag for
+  each NIP of the NIP-11 document; `k` = `20000` or `!20000` only after a write test
+  (`[check] probe = true`); `expiration` = the time of the test + 2 rotations. The date of
+  the event is the time of the test. A relay without an answer, with a certificate or a
+  redirection refused, or with a path in its address gives no event.
+- The announcement (kind 10166: `frequency`, checks `c`), the profile (kind 0: `name` and
+  `about`) and the relay list (kind 10002: `[monitor] relays`) of the monitor key. They are
+  signed again only when they change, content included.
+- The events go through Tor to `[monitor] relays`, at most `events_per_sec` a second to one
+  relay. A refusal does not stop the next events. `rate-limited:` or no answer stops the
+  relay for this run: the rest waits for the next run. `monitor-state.json` keeps what each
+  relay accepted, and a verdict older than one rotation is not sent any more.
+- The monitor key is `B2_MONITOR_SECRET=` in the token file, written by
+  `geo-lists keygen --monitor`. It is not the key of the lists: geo-lists refuses the same
+  key. No command prints it.
+- A failure of the monitor (no key, every relay down) never stops the lists: the run stays
+  `ok`, the journal says why, and the metrics show it.
+
 ## Program
 
 | Command | Does |
@@ -131,8 +258,10 @@ accepts the entry.
 | `geo-lists serve` | A run every day at `[schedule] daily_at_utc` (the user service `geo-lists`). |
 | `geo-lists run [--no-push]` | One run now (`geo-lists-now` service); `--no-push` keeps the lists in `<state>/published`, and writes no witness of the retention time. |
 | `geo-lists status` | The state in a few lines: the run in progress, or a run that stopped before its end, last run and its outcome, last success, next run, failed checks, relays tested and not tested yet, retention times measured. Reads the working files only. |
+| `geo-lists candidates <use> [--why]` | The candidates of the catalogue for a use, best first; with `--why`, also the relays left out and the reason. Reads the working files only. |
 | `geo-lists settings` | Checks the settings, says where things are, and gives each setting with its source: `file` or `built-in`. |
 | `geo-lists keygen` | Creates the key of the recommended lists (`B2_LISTS_SECRET=` in the token file) when there is none, prints its public key (`B2_LISTS_KEY` of the nodes) and writes it as `[recommended] public_key` when the settings have none. Never prints the secret key. |
+| `geo-lists keygen --monitor` | Creates the key of the NIP-66 monitor (`B2_MONITOR_SECRET=` in the token file) when there is none, and prints its public key. Never prints the secret key. |
 | `geo-lists --version` | The version and the commit of the sources. |
 
 geo-lists is installed and runs in an ordinary account as a `systemd --user` service; nothing is installed or run as root (the `.deb` is extracted with `dpkg-deb -x … ~/.local` and refuses `apt install`).
@@ -166,6 +295,9 @@ In `[paths] state` (default `~/.local/state/geo-lists`), written once a day:
 | `state.json` | What the program remembers of each source. | Each run. |
 | `union.csv` | The union of the lists. | Each run. |
 | `health.json` | The last verdict on each relay of the union. | Each run, for the relays tested. |
+| `catalogue.json` | The catalogue of relays (section « Catalogue of relays »). | Each run with the catalogue on. |
+| `automatic.json` | The relays that the automatic choice added to each list. | Each run with `[catalogue] automatic` (not with `--no-push`). |
+| `monitor-state.json` | The last announcement, profile and relay list of the monitor, and the date that each relay of `[monitor] relays` accepted for each event. A relay gone from the lists leaves it. | Each run with the monitor on. |
 | `retention-state.json` | The witnesses of the retention time in progress, with their measure keys. | During each run: when the witnesses are written, then at each point read. A run that stops keeps its witnesses. |
 | `published/` | The files sent: `ios.csv`, `android.csv`, `manifest.json`, and `retention.json` (sent with `[retention] publish = true`). | Each run. |
 | `published-lists/` | The signed lists and `geohash.json`. A list left empty leaves the folder. | Each run. |
@@ -198,6 +330,9 @@ reads it as a file target (`url = "file:<absolute path>"`, list `geo-lists`).
 | `geo_lists_retention_known{class}` | Relays with a retention time, for each class: `ephemeral`, `1059`, `nip29`. |
 | `geo_lists_retention_zero{class}` | Relays that keep nothing (retention time 0), for each class. |
 | `geo_lists_retention_witnesses` | Witnesses of the retention time that still follow points. |
+| `geo_lists_catalogue_relays{state}` | Relays of the catalogue, by last verdict: `usable`, `refused`, `unknown` (no answer), `untested`. Absent when the catalogue is off. |
+| `geo_lists_monitor_events{outcome}` | Events of the monitor in the last run: `accepted`, `refused`, `waiting` (for the next run). Absent when the monitor is off. |
+| `geo_lists_monitor_relays`, `geo_lists_monitor_relays_reached` | Relays of `[monitor] relays`, and those that answered or had nothing to receive. 0 reached: the monitor failed (the journal says why). Absent when the monitor is off. |
 
 The supervision alerts when the last success is older than 26 hours, when the last run
 failed, or when a check is 0. Every metric is a gauge.

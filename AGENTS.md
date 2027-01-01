@@ -73,8 +73,8 @@ nodus-retis. Do not change it here: change the source, then run
 1. **Public repository**: no internal machine name, no laboratory address, no private
    workflow or scenario, no quotation or dated decision of the owner, in any file.
 2. **Secrets only through the environment or `geo-lists.env`** (`GH_TOKEN`,
-   `B2_LISTS_SECRET`): never in code, settings, tests, logs or commit messages. No command
-   prints the secret key.
+   `B2_LISTS_SECRET`, `B2_MONITOR_SECRET`): never in code, settings, tests, logs or commit
+   messages. No command prints a secret key.
 3. **Nothing runs as root.** The `.deb` is extracted in the user's `~/.local`; the program
    runs as a `systemd --user` service.
 4. **Every check before a push**: `cargo fmt --all -- --check`, `cargo clippy --all-targets
