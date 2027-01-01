@@ -10,6 +10,8 @@
 //!   server, best first);
 //! - the proposed channels become a NIP-51 simple groups list (kind 10009, one `group`
 //!   tag per channel, in order: group id, relay, `<server>#<channel>`, B2 link);
+//! - the call servers become a « MoQ server list » of Nests (kind 10112, one `server` tag
+//!   per server: MoQ router, then access service), in `call-servers.json`;
 //! - the manifest of the geohash lists gets a NIP-94 description (kind 1063, `url` and
 //!   `x` = its SHA-256), in `geohash.json`;
 //! - an event is signed again only when its content changes: its date stays the date of
@@ -44,6 +46,10 @@ pub const KIND_FILE_METADATA: u32 = 1063;
 pub const KIND_SIMPLE_GROUPS: u32 = 10009;
 /// The list of the channels proposed to the users.
 pub const PROPOSED: &str = "proposed-channels";
+/// « MoQ server list » of Nests: the call servers of the group calls.
+pub const KIND_CALL_SERVERS: u32 = 10112;
+/// The list of the call servers.
+pub const CALL: &str = "call-servers";
 /// The start of the link of a permanent server.
 const SERVER_LINK: &str = "nodusretis://server?";
 /// The file that signs the manifest of the geohash lists.
@@ -133,6 +139,36 @@ pub fn blossom_list(
         .map(|s| vec!["server".to_owned(), s.clone()])
         .collect();
     Ok(keep_or_sign(key, KIND_BLOSSOM, tags, previous, now))
+}
+
+/// The event of the call servers: the previous one when they did not change. Both
+/// addresses of each server are `https://` addresses.
+pub fn call_list(
+    key: &SigningKey,
+    servers: &[[String; 2]],
+    previous: Option<&str>,
+    now: i64,
+) -> Result<String> {
+    for s in servers.iter().flatten() {
+        if !s.starts_with("https://") || s.chars().any(char::is_whitespace) {
+            bail!("[recommended] call_servers: {s} is not an https:// address");
+        }
+    }
+    let tags = servers
+        .iter()
+        .map(|[router, auth]| vec!["server".to_owned(), router.clone(), auth.clone()])
+        .collect();
+    Ok(keep_or_sign(key, KIND_CALL_SERVERS, tags, previous, now))
+}
+
+/// The names of the signed files of the settings, the manifest's description included.
+pub fn file_names(r: &Recommended) -> Vec<String> {
+    lists(r)
+        .iter()
+        .map(|(n, _)| format!("{n}.json"))
+        .chain((!r.call_servers.is_empty()).then(|| format!("{CALL}.json")))
+        .chain([GEOHASH_FILE.to_owned()])
+        .collect()
 }
 
 /// The event of the proposed channels: the previous one when they did not change. Each
@@ -331,6 +367,38 @@ mod tests {
         assert_eq!(e.kind, KIND_BLOSSOM);
         assert_eq!(e.tags, [["server", "https://blossom.example"]]);
         assert!(blossom_list(&key, &["wss://x".to_owned()], None, 5).is_err());
+    }
+
+    #[test]
+    fn the_call_servers_are_a_moq_server_list() {
+        let key = key_from_hex(&new_secret_hex()).unwrap();
+        let servers = vec![[
+            "https://call.example:4443".to_owned(),
+            "https://relay.example/auth".to_owned(),
+        ]];
+        let text = call_list(&key, &servers, None, 5).unwrap();
+        let e: Event = serde_json::from_str(&text).unwrap();
+        assert_eq!(e.kind, KIND_CALL_SERVERS);
+        assert_eq!(
+            e.tags,
+            [[
+                "server",
+                "https://call.example:4443",
+                "https://relay.example/auth"
+            ]]
+        );
+        // Unchanged: the same event, the same date.
+        assert_eq!(call_list(&key, &servers, Some(&text), 99).unwrap(), text);
+        let bad = vec![[
+            "wss://call.example".to_owned(),
+            "https://a.example".to_owned(),
+        ]];
+        assert!(call_list(&key, &bad, None, 5).is_err());
+        let bad = vec![[
+            "https://call.example".to_owned(),
+            "https://a example".to_owned(),
+        ]];
+        assert!(call_list(&key, &bad, None, 5).is_err());
     }
 
     #[test]

@@ -64,6 +64,13 @@ own. After changing the time of the run: `systemctl --user restart geo-lists`.
 
 ## Updating
 
+What changes in version 0.7.1:
+
+| Item | Change | Action |
+| --- | --- | --- |
+| The program and the manual | Replaced. | Step 2 |
+| `geo-lists.toml`: `[recommended] call_servers` | New, empty by default: the call servers of the group calls. Each server is a pair: the address of its MoQ router, then the address of its access service (both `https://`). Given: `call-servers.json` (kind 10112) is signed and sent with the other lists. | To publish: remove the `#` of `#call_servers = []` and give the servers, e.g. `call_servers = [["https://call.example.org:4443", "https://relay.example.org/auth"]]`. |
+
 What changes in version 0.7.0:
 
 | Item | Change | Action |

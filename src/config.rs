@@ -165,6 +165,10 @@ pub struct Recommended {
     /// channel (`nodusretis://server?id=…&code=…&relay=…&name=<server>&channel=<channel>`).
     #[serde(default)]
     pub proposed_channels: Vec<String>,
+    /// Call servers of the group calls, in order: for each server, the address of its MoQ
+    /// router, then the address of its access service (both `https://`).
+    #[serde(default)]
+    pub call_servers: Vec<[String; 2]>,
 }
 
 /// One list, as one app downloads it.
@@ -521,6 +525,11 @@ impl Config {
                 "recommended",
                 "public_key",
                 r.public_key.clone().unwrap_or_else(|| "none".into()),
+            );
+            one(
+                "recommended",
+                "call_servers",
+                format!("{:?}", r.call_servers),
             );
         }
         out

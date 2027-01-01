@@ -68,6 +68,13 @@ choisir la sienne. Après un changement de l'heure du passage :
 
 ## Mettre à jour
 
+Ce qui change avec la version 0.7.1 :
+
+| Élément | Changement | Action |
+| --- | --- | --- |
+| Le programme et le manuel | Remplacés. | Étape 2 |
+| `geo-lists.toml` : `[recommended] call_servers` | Nouveau, vide par défaut : les serveurs d'appel des appels de groupe. Chaque serveur est une paire : l'adresse de son routeur MoQ, puis l'adresse de son service d'accès (les deux en `https://`). Donné : `call-servers.json` (kind 10112) est signé et envoyé avec les autres listes. | Pour publier : retirer le `#` de `#call_servers = []` et donner les serveurs, par exemple `call_servers = [["https://call.example.org:4443", "https://relay.example.org/auth"]]`. |
+
 Ce qui change avec la version 0.7.0 :
 
 | Élément | Changement | Action |
